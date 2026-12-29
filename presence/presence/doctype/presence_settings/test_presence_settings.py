@@ -1,8 +1,12 @@
 # Copyright (c) 2026, Immanuel Raj and Contributors
 # See license.txt
 
+from datetime import datetime
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import get_datetime
 
 from presence import visibility as v
 from presence.tests.utils import make_role, make_user, set_settings
@@ -114,6 +118,35 @@ class TestPresenceSettings(IntegrationTestCase):
 			schedule=v.SCHEDULE_RANGE, from_datetime="2026-02-01 00:00:00", to_datetime="2026-01-01 00:00:00"
 		)
 		set_settings(enabled=1, schedule=v.SCHEDULE_RANGE, from_datetime="2026-01-01 00:00:00")
+
+	def test_dates_with_a_time_zone_are_kept_in_system_time(self):
+		"""An API client can send them, for example with JavaScript's toISOString()."""
+		self.enterContext(patch.object(v, "get_system_timezone", return_value="Asia/Kolkata"))
+		set_settings(
+			enabled=1,
+			hide_live_viewers=1,
+			schedule=v.SCHEDULE_RANGE,
+			from_datetime="2026-01-01T09:00:00.000Z",
+			to_datetime="2026-01-01T18:00:00+02:00",
+		)
+		settings = frappe.get_doc("Presence Settings")
+		self.assertEqual(get_datetime(settings.from_datetime), datetime(2026, 1, 1, 14, 30))
+		self.assertEqual(get_datetime(settings.to_datetime), datetime(2026, 1, 1, 21, 30))
+		self.assertTrue(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at="2026-01-01 14:30:00"))
+		self.assertFalse(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at="2026-01-01 21:30:00"))
+		self.assertRejected(
+			schedule=v.SCHEDULE_RANGE, from_datetime="2026-01-01T09:00:00Z", to_datetime="2026-01-01 09:00:00"
+		)
+
+	def test_a_stored_date_with_a_time_zone_is_understood(self):
+		"""Presence 16.0 stored such a date as it was sent."""
+		self.enterContext(patch.object(v, "get_system_timezone", return_value="Asia/Kolkata"))
+		settings = frappe._dict(
+			enabled=1, hide_live_viewers=1, schedule=v.SCHEDULE_RANGE, to_datetime="2026-01-01T09:00:00Z"
+		)
+		for at, want in (("2026-01-01 14:29:59", True), ("2026-01-01 14:30:00", False)):
+			got = v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at=at, settings=settings)
+			self.assertEqual(got, want, at)
 
 	def test_only_system_manager_can_change_settings(self):
 		frappe.set_user(USER)
