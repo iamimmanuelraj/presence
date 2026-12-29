@@ -112,14 +112,19 @@ def visible_viewers(
 	"""For each recipient, the viewers of a document that recipient may see.
 
 	Order is kept and duplicates are dropped. Each recipient always sees
-	themselves when they are a viewer."""
+	themselves when they are a viewer.
+
+	A viewer who is no longer a user on this site is left out."""
 	settings = settings or get_settings()
 	moment = get_datetime(at) if at else now_datetime()
+	recipients = list(dict.fromkeys(r for r in recipients if r))
 	viewers = list(dict.fromkeys(v for v in viewers if v))
+	users = set(frappe.get_all("User", filters={"name": ("in", viewers)}, pluck="name"))
+	viewers = [v for v in viewers if v in users]
 	hidden = {v for v in viewers if is_hidden(v, FEATURE_LIVE_VIEWERS, doctype, moment, settings)}
 
 	result = {}
-	for recipient in dict.fromkeys(r for r in recipients if r):
+	for recipient in recipients:
 		if not hidden or can_see_hidden(recipient, settings):
 			result[recipient] = list(viewers)
 		else:
