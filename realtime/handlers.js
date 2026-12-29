@@ -22,7 +22,7 @@ const TAKEN_OVER = ["doc_open", "doc_close"];
 // The key of a document. It holds the DocType and the name as two separate values.
 const document_key = (doctype, docname) => JSON.stringify([String(doctype), String(docname)]);
 
-// The documents that are open now: namespace -> key -> { site, viewers, timer, failures }.
+// The documents that are open now: namespace -> key -> { site, viewers, ... }.
 // "viewers" maps each socket to { doctype, docname, seen }: the document as that client named
 // it, and the viewer list it was last sent.
 const open_documents = new WeakMap();
@@ -38,27 +38,36 @@ function presence_handlers(socket) {
 
 	// The keys of the documents this client has open.
 	socket.presence_open_documents = new Set();
+	// Those it wants to open, while the web server checks that it may: key -> latest request.
+	const opening = new Map();
 
 	socket.on("doc_open", async (doctype, docname) => {
 		if (!is_document(doctype, docname)) return;
 
 		const key = document_key(doctype, docname);
+		const viewer = { doctype, docname, seen: null };
 		if (!socket.presence_open_documents.has(key)) {
-			if (!(await may_view(socket, doctype, docname))) return;
+			opening.set(key, viewer);
+			const allowed = await may_view(socket, doctype, docname);
+			if (opening.get(key) !== viewer) return; // closed or opened again in the meantime
+			opening.delete(key);
+			if (!allowed) return;
 			socket.presence_open_documents.add(key);
 		}
-		await open(socket, key, { doctype, docname, seen: null });
+		await open(socket, key, viewer);
 	});
 
 	socket.on("doc_close", async (doctype, docname) => {
 		if (!is_document(doctype, docname)) return;
 
 		const key = document_key(doctype, docname);
+		opening.delete(key);
 		// Nothing changes for anyone when this client did not have the document open.
 		if (socket.presence_open_documents.delete(key)) await close(socket, key);
 	});
 
 	socket.on("disconnect", () => {
+		opening.clear();
 		for (const key of socket.presence_open_documents) close(socket, key);
 	});
 }
@@ -68,7 +77,8 @@ function open(socket, key, viewer) {
 	const documents = open_documents.get(socket.nsp);
 	if (!documents.has(key)) {
 		const site = web_server.site_of(socket);
-		documents.set(key, { site, viewers: new Map(), timer: null, failures: 0 });
+		const state = { timer: null, failures: 0, updating: false, changed: false };
+		documents.set(key, { site, viewers: new Map(), ...state });
 	}
 	const document = documents.get(key);
 	document.viewers.set(socket, viewer);
@@ -123,11 +133,24 @@ function warn(what, doctype, docname, err) {
 
 const same_users = (a, b) => a.length === b.length && a.every((user) => b.includes(user));
 
+// One update of a document runs at a time. What changes meanwhile is picked up by one more, so
+// the last thing everyone is sent always matches who is there.
+async function update_viewers(document) {
+	document.changed = true;
+	if (document.updating) return;
+	document.updating = true;
+	while (document.changed && document.viewers.size) {
+		document.changed = false;
+		await send_viewers(document);
+	}
+	document.updating = false;
+}
+
 // Tells the viewers of a document who else is viewing it.
 //
 // A client that opens a document always gets one answer. After that it is only told when its
 // own list changes, whoever comes or goes.
-async function update_viewers(document) {
+async function send_viewers(document) {
 	const { site, viewers } = document;
 	const asked = [...viewers];
 	const [[, { doctype, docname }]] = asked;
