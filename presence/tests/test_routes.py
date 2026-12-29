@@ -227,7 +227,7 @@ class TestLiveViewerLists(IntegrationTestCase):
 		setup_fixtures()
 
 	def lists(self, doctype=TRACKED_DOCTYPE):
-		return v.visible_viewers(doctype, [HIDDEN, VISIBLE, AUDITOR], [HIDDEN, VISIBLE, AUDITOR])
+		return v.live_viewers(doctype, [HIDDEN, VISIBLE, AUDITOR])["lists"]
 
 	def test_off_everyone_sees_everyone(self):
 		set_settings(enabled=1, hide_view_history=1)
@@ -252,7 +252,7 @@ class TestLiveViewerLists(IntegrationTestCase):
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": old}])
 		new = frappe.rename_doc("User", old, "presence-after-rename@example.com")
 		viewers = [old, new, VISIBLE, "Administrator"]
-		lists = v.visible_viewers(TRACKED_DOCTYPE, viewers, viewers)
+		lists = v.live_viewers(TRACKED_DOCTYPE, viewers)["lists"]
 		self.assertEqual(lists[VISIBLE], [VISIBLE, "Administrator"])
 		self.assertEqual(lists[new], [new, VISIBLE, "Administrator"])
 
