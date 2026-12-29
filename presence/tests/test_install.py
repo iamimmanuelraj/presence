@@ -201,6 +201,26 @@ class TestImportFromGhost(IntegrationTestCase):
 		self.assertEqual([r.document_type for r in s.doctypes], [TRACKED_DOCTYPE])
 		self.assertEqual((s.user_scope, s.users), ("Everyone", []))
 
+	def test_v0_copied_again_replaces_every_rule(self):
+		"""Rules that Ghost 0.x did not have would narrow down what it hid."""
+		set_settings(
+			enabled=1,
+			hide_view_history=1,
+			user_scope="Selected Users",
+			users=[{"user": USER}],
+			schedule="Daily Time Window",
+			from_time="09:00:00",
+			to_time="10:00:00",
+			monday=0,
+			exempt_roles=[{"role": ROLE}],
+		)
+		set_ghost_singles({"hide_document_viewers_globally": "1"})
+		self.assertTrue(import_from_ghost(force=True))
+		s = self.settings()
+		self.assertEqual((s.enabled, s.hide_live_viewers, s.hide_view_history), (1, 1, 0))
+		self.assertEqual((s.user_scope, s.schedule, s.monday), ("Everyone", "Always", 1))
+		self.assertEqual((s.users, s.exempt_roles, s.from_time), ([], [], None))
+
 	def test_v0_with_nothing_switched_on(self):
 		set_ghost_singles({"hide_document_viewers_globally": "0"})
 		self.assertFalse(import_from_ghost())
