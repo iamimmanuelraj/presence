@@ -68,7 +68,7 @@ Then open **Presence Settings** from the apps screen or the awesomebar.
 5. Under **When to Hide**, keep Always or set a daily window or a date range.
 6. Under **Exceptions**, add any roles that should still see everyone, such as an auditor role.
 
-Changes apply straight away. A viewer list already on screen updates the next time someone opens or closes that document.
+A viewer list already on screen follows the schedule: it updates when a time window starts or ends. After you save changes to the settings, the schedule included, it updates the next time someone opens or closes that document.
 
 ### Examples
 

@@ -22,7 +22,7 @@ const TAKEN_OVER = ["doc_open", "doc_close"];
 // The key of a document. It holds the DocType and the name as two separate values.
 const document_key = (doctype, docname) => JSON.stringify([String(doctype), String(docname)]);
 
-// The documents that are open now: namespace -> key -> { site, viewers, retry, failures }.
+// The documents that are open now: namespace -> key -> { site, viewers, timer, failures }.
 // "viewers" maps each socket to { doctype, docname, seen }: the document as that client named
 // it, and the viewer list it was last sent.
 const open_documents = new WeakMap();
@@ -68,7 +68,7 @@ function open(socket, key, viewer) {
 	const documents = open_documents.get(socket.nsp);
 	if (!documents.has(key)) {
 		const site = web_server.site_of(socket);
-		documents.set(key, { site, viewers: new Map(), retry: null, failures: 0 });
+		documents.set(key, { site, viewers: new Map(), timer: null, failures: 0 });
 	}
 	const document = documents.get(key);
 	document.viewers.set(socket, viewer);
@@ -80,27 +80,27 @@ async function close(socket, key) {
 	const document = documents.get(key);
 	document.viewers.delete(socket);
 	if (document.viewers.size) return update_viewers(document);
-	clearTimeout(document.retry);
+	clearTimeout(document.timer);
 	documents.delete(key);
 }
 
-// Tries again after the viewers of a document could not be worked out, unless that is planned
-// already. The wait grows with every try that fails.
+// Looks at a document again without anyone opening or leaving it: when a time window starts or
+// ends, or to try again after a failure. The wait grows with every try that fails.
 const RETRY_SECONDS = [2, 5, 15, 60];
+const LONGEST_WAIT = 24 * 60 * 60; // a timer can't wait longer than about 24 days
 
-function retry_later(document) {
-	if (document.retry) return;
-	const seconds = RETRY_SECONDS[Math.min(document.failures++, RETRY_SECONDS.length - 1)];
-	document.retry = setTimeout(() => {
-		document.retry = null;
+function look_again(document, seconds) {
+	clearTimeout(document.timer);
+	document.timer = null;
+	if (typeof seconds !== "number" || !document.viewers.size) return;
+	const wait = Math.min(Math.max(seconds, 0.1), LONGEST_WAIT) * 1000;
+	document.timer = setTimeout(() => {
+		document.timer = null;
 		update_viewers(document);
-	}, seconds * 1000);
+	}, wait);
 }
 
-function stop_retrying(document) {
-	clearTimeout(document.retry);
-	Object.assign(document, { retry: null, failures: 0 });
-}
+const retry_planned = (document) => document.failures > 0 && document.timer !== null;
 
 // Whether this client may read the document. Also notes who the client is signed in as.
 async function may_view(socket, doctype, docname) {
@@ -134,11 +134,16 @@ async function update_viewers(document) {
 	const users = [...new Set(asked.map(([socket]) => socket.presence_user))];
 	let lists = {};
 	try {
-		lists = await web_server.viewer_lists(site, doctype, users);
-		stop_retrying(document);
+		const answer = await web_server.viewer_lists(site, doctype, users);
+		lists = answer.lists;
+		document.failures = 0;
+		look_again(document, answer.change_in);
 	} catch (err) {
 		warn("could not work out the viewers of", doctype, docname, err);
-		if (viewers.size) retry_later(document);
+		if (!retry_planned(document)) {
+			look_again(document, RETRY_SECONDS[document.failures] ?? RETRY_SECONDS.at(-1));
+			document.failures++;
+		}
 	}
 
 	for (const [socket, viewer] of asked) {
