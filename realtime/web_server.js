@@ -64,16 +64,11 @@ async function read_secret() {
 
 const shared_secret = () => within(TIMEOUT, read_secret(), "Redis did not answer");
 
-async function call(socket, method, args, headers = {}) {
+async function call(site, method, args, headers) {
 	const base = web_server_url(node_utils().get_conf());
-	// The client's own session, as Frappe sends it.
-	const session = socket.authorization_header
-		? { Authorization: socket.authorization_header }
-		: { Cookie: `sid=${socket.sid}` };
-	const site = socket.nsp.name.slice(1); // the namespace is the site's name
 	try {
 		return await fetch(`${base}/api/method/${method}?${new URLSearchParams(args)}`, {
-			headers: { ...session, ...headers, "X-Frappe-Site-Name": site },
+			headers: { ...headers, "X-Frappe-Site-Name": site },
 			signal: AbortSignal.timeout(TIMEOUT),
 		});
 	} catch (err) {
@@ -86,22 +81,34 @@ async function message_of(res) {
 	return (await res.json()).message;
 }
 
+const site_of = (socket) => socket.nsp.name.slice(1); // the namespace is the site's name
+
+// The client's own session, as Frappe sends it.
+const session_of = (socket) =>
+	socket.authorization_header
+		? { Authorization: socket.authorization_header }
+		: { Cookie: `sid=${socket.sid}` };
+
 // The user this client is signed in as.
 async function user_of(socket) {
-	const res = await call(socket, "frappe.auth.get_logged_user");
+	const res = await call(site_of(socket), "frappe.auth.get_logged_user", {}, session_of(socket));
 	return [401, 403].includes(res.status) ? "Guest" : message_of(res);
 }
 
 async function can_read(socket, doctype, name) {
-	const res = await call(socket, "frappe.realtime.has_permission", { doctype, name });
+	const method = "frappe.realtime.has_permission";
+	const res = await call(site_of(socket), method, { doctype, name }, session_of(socket));
 	// 404: there is no such document.
 	return ![401, 403, 404].includes(res.status) && Boolean(await message_of(res));
 }
 
 // Which of these users each of them may see.
-async function viewer_lists(socket, doctype, users) {
+//
+// Signed with the secret alone. The lists are for everyone on the document, so they must not
+// depend on the session of the client that happened to open or leave it.
+async function viewer_lists(site, doctype, users) {
 	const res = await call(
-		socket,
+		site,
 		"presence.api.realtime.viewer_lists",
 		{ doctype, users: JSON.stringify(users) },
 		{ "X-Presence-Secret": await shared_secret() }
@@ -111,4 +118,4 @@ async function viewer_lists(socket, doctype, users) {
 	return lists;
 }
 
-module.exports = { can_read, user_of, viewer_lists, web_server_url };
+module.exports = { can_read, site_of, user_of, viewer_lists, web_server_url };

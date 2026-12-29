@@ -16,7 +16,8 @@ sites keep Frappe's exact behaviour.
 
 On a site with Presence, each viewer is sent their own list, worked out by
 presence.visibility, the same rules the REST API and the Node server use. If the
-rules can't be read, each viewer is sent only themselves: Presence fails closed.
+rules can't be read, each viewer is sent only themselves until they can: Presence
+fails closed.
 """
 
 import asyncio
@@ -52,6 +53,9 @@ class Viewer:
 @dataclass
 class OpenDocument:
 	viewers: dict[str, Viewer] = field(default_factory=dict)  # client -> viewer
+	retry: asyncio.TimerHandle | None = None
+	failures: int = 0
+	retrying: asyncio.Task | None = None  # kept, so it isn't collected while it runs
 
 
 # The documents that are open now: (namespace, document key) -> document
@@ -133,7 +137,37 @@ async def close(socket: Socket, key: tuple[str, str]) -> None:
 	if document.viewers:
 		await update_viewers(document)
 	else:
+		stop_retrying(document)
 		del open_documents[key]
+
+
+# The same as on the Node server.
+RETRY_SECONDS = (2, 5, 15, 60)
+TIMEOUT = 10
+
+
+def retry_later(document: OpenDocument) -> None:
+	"""Try again after the viewers of a document could not be worked out, unless that is planned already.
+
+	The wait grows with every try that fails."""
+	if document.retry:
+		return
+
+	def retry():
+		document.retry = None
+		document.retrying = loop.create_task(update_viewers(document))
+
+	loop = asyncio.get_running_loop()
+	seconds = RETRY_SECONDS[min(document.failures, len(RETRY_SECONDS) - 1)]
+	document.failures += 1
+	document.retry = loop.call_later(seconds, retry)
+
+
+def stop_retrying(document: OpenDocument) -> None:
+	if document.retry:
+		document.retry.cancel()
+	document.retry = None
+	document.failures = 0
 
 
 async def update_viewers(document: OpenDocument) -> None:
@@ -145,12 +179,14 @@ async def update_viewers(document: OpenDocument) -> None:
 	first = asked[0]
 	users = list(dict.fromkeys(viewer.socket.user for viewer in asked))
 	try:
-		lists = await asyncio.to_thread(
-			_visible_viewers, first.socket.site, first.socket.user, first.doctype, users
-		)
+		rules = asyncio.to_thread(_visible_viewers, first.socket.site, first.doctype, users)
+		lists = await asyncio.wait_for(rules, TIMEOUT)
+		stop_retrying(document)
 	except Exception:
 		logger.exception("presence: could not work out the viewers of %r %r", first.doctype, first.docname)
 		lists = {}
+		if document.viewers:
+			retry_later(document)
 
 	for viewer in asked:
 		if document.viewers.get(viewer.socket.sid) is not viewer:
@@ -164,8 +200,9 @@ async def update_viewers(document: OpenDocument) -> None:
 		)
 
 
-def _visible_viewers(site: str, user: str, doctype: str, users: list[str]) -> dict[str, list[str]]:
-	with frappe_context(site, user):
+def _visible_viewers(site: str, doctype: str, users: list[str]) -> dict[str, list[str]]:
+	# The rules look at the users they are asked about, not at who is asking.
+	with frappe_context(site, "Guest"):
 		from presence import visibility
 
 		return visibility.visible_viewers(doctype, users, users)

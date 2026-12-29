@@ -9,7 +9,7 @@ same things on the Node twin, and realtime_e2e.js runs the real servers."""
 import asyncio
 import json
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from frappe.tests import UnitTestCase
 
@@ -21,7 +21,7 @@ BOB = "bob@example.com"
 HIDDEN_ON = "Slip"
 
 
-def visible_viewers(site, user, doctype, users):
+def visible_viewers(site, doctype, users):
 	"""What Presence's rules answer when HIDDEN is hidden on HIDDEN_ON."""
 	hidden = {HIDDEN} if doctype == HIDDEN_ON else set()
 	return {viewer: [u for u in users if u == viewer or u not in hidden] for viewer in users}
@@ -117,6 +117,8 @@ class TestRealtimeHandlers(UnitTestCase):
 
 		asyncio.run(run())
 		self.assertEqual(alice.viewers[-3:], [[ALICE]] * 3)
+		# One after another, the three would have waited for each other in vain.
+		self.assertFalse(any(document.failures for document in handlers.open_documents.values()))
 
 	def test_a_client_that_opens_a_document_always_gets_one_answer(self):
 		alice, bob = (Socket(user) for user in (ALICE, BOB))
@@ -153,6 +155,55 @@ class TestRealtimeHandlers(UnitTestCase):
 			return alice.sent, bob.sent
 
 		self.assertEqual(asyncio.run(visit(True)), asyncio.run(visit(False)))
+
+	def test_viewers_see_each_other_again_once_the_rules_can_be_read(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+		self.enterContext(patch.object(handlers, "RETRY_SECONDS", (0.05, 0.1)))
+		failing = Mock(side_effect=RuntimeError("no database"))
+
+		async def run():
+			for socket in (alice, bob):
+				await handlers.doc_open(socket, "ToDo", "T-1")
+			with (
+				patch.object(handlers, "_visible_viewers", failing),
+				self.assertLogs(handlers.logger, "ERROR"),
+			):
+				for _ in range(4):
+					await handlers.doc_open(bob, "ToDo", "T-1")
+				self.assertEqual(alice.viewers[-1], [ALICE])
+				# What happens on the document in the meantime does not put the next try off.
+				await asyncio.sleep(0.08)
+				self.assertEqual(failing.call_count, 5)
+			await asyncio.sleep(0.15)
+			self.assertEqual(alice.viewers[-1], [ALICE, BOB])
+			self.assertEqual(bob.viewers[-1], [ALICE, BOB])
+			(document,) = handlers.open_documents.values()
+			self.assertEqual((document.retry, document.failures), (None, 0))
+
+		asyncio.run(run())
+
+	def test_nothing_is_tried_again_for_a_document_that_everyone_has_left(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+
+		async def run():
+			with (
+				patch.object(handlers, "_visible_viewers", side_effect=RuntimeError("no database")),
+				self.assertLogs(handlers.logger, "ERROR"),
+			):
+				for socket in (alice, bob):
+					await handlers.doc_open(socket, "ToDo", "T-1")
+				(document,) = handlers.open_documents.values()
+				self.assertIsNotNone(document.retry)
+				# They leave while the last answer is still on its way.
+				await asyncio.gather(
+					handlers.doc_open(bob, "ToDo", "T-1"),
+					handlers.on_disconnect(alice),
+					handlers.on_disconnect(bob),
+				)
+			self.assertIsNone(document.retry)
+			self.assertEqual(handlers.open_documents, {})
+
+		asyncio.run(run())
 
 	def test_every_document_has_a_key_of_its_own(self):
 		key = handlers.document_key

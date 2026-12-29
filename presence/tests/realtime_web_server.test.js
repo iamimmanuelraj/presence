@@ -73,21 +73,26 @@ after(() => {
 
 const socket = { nsp: { name: "/erp.example.com" }, sid: "abc" };
 
-test("every call goes there, for the site and with the client's session", async () => {
+test("every call goes there, for the right site", async () => {
 	answer = (req) => [200, req.url.includes("viewer_lists") ? { a: ["a"] } : "a"];
 	calls.length = 0;
 	assert.equal(await web_server.user_of(socket), "a");
 	assert.equal(await web_server.can_read(socket, "ToDo", "T/1"), true);
-	assert.deepEqual(await web_server.viewer_lists(socket, "ToDo", ["a"]), { a: ["a"] });
-	assert.equal(calls.length, 3);
-	for (const { headers } of calls) {
-		assert.equal(headers["x-frappe-site-name"], "erp.example.com");
-		assert.equal(headers.cookie, "sid=abc");
-	}
-	// Only the last one is signed.
+	assert.deepEqual(await web_server.viewer_lists("erp.example.com", "ToDo", ["a"]), {
+		a: ["a"],
+	});
 	assert.deepEqual(
-		calls.map(({ headers }) => headers["x-presence-secret"]?.length),
-		[undefined, undefined, 32]
+		calls.map(({ headers }) => headers["x-frappe-site-name"]),
+		Array(3).fill("erp.example.com")
+	);
+	// The first two are the client's own. The last is Presence's, signed with the secret.
+	assert.deepEqual(
+		calls.map(({ headers }) => [headers.cookie, headers["x-presence-secret"]?.length]),
+		[
+			["sid=abc", undefined],
+			["sid=abc", undefined],
+			[undefined, 32],
+		]
 	);
 });
 
@@ -95,7 +100,7 @@ test("a refusal is an answer, and a failure is not", async () => {
 	answer = () => [403];
 	assert.equal(await web_server.user_of(socket), "Guest");
 	assert.equal(await web_server.can_read(socket, "ToDo", "T-1"), false);
-	await assert.rejects(web_server.viewer_lists(socket, "ToDo", ["a"]), /HTTP 403/);
+	await assert.rejects(web_server.viewer_lists("erp.example.com", "ToDo", ["a"]), /HTTP 403/);
 	answer = () => [404];
 	assert.equal(await web_server.can_read(socket, "ToDo", "T-1"), false);
 	await assert.rejects(web_server.user_of(socket), /HTTP 404/);
