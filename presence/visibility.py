@@ -63,7 +63,17 @@ ALWAYS_VISIBLE = frozenset(("Guest",))
 
 
 def get_settings():
-	return frappe.get_cached_doc(SETTINGS)
+	"""Presence Settings as they were last saved.
+
+	A request that reads them while an admin saves can put the older ones back in Frappe's
+	document cache, where they would stay for up to an hour. So the cached copy only counts
+	when it is as new as the database."""
+	settings = frappe.get_cached_doc(SETTINGS)
+	saved = frappe.db.get_single_value(SETTINGS, "modified", cache=False)
+	if saved and saved != get_datetime(settings.modified):
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		settings = frappe.get_doc(SETTINGS)
+	return settings
 
 
 def is_hidden(

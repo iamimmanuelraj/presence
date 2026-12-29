@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.desk.form.load import run_onload
 from frappe.desk.search import search_link
+from frappe.model.document import get_document_cache_key
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
 
@@ -275,5 +276,10 @@ class TestPresenceSettings(IntegrationTestCase):
 	def test_saved_settings_reach_the_rules_at_once(self):
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": USER}])
 		self.assertTrue(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, "Note"))
+		older = frappe.get_doc("Presence Settings")
 		set_settings(enabled=0, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": USER}])
+		self.assertFalse(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, "Note"))
+
+		# A request that read the older settings before the save caches them after it.
+		frappe.cache.set_value(get_document_cache_key("Presence Settings", "Presence Settings"), older)
 		self.assertFalse(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, "Note"))
