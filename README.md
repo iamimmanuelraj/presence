@@ -93,7 +93,7 @@ Apart from that realtime takeover, Presence uses only Frappe's documented extens
 ## What Presence doesn't hide
 
 - Edits. Who changed a document stays in its version history and timeline, as an audit trail should.
-- The `_seen` marker on DocTypes with **Track Seen** turned on. Frappe has no hook for it. If that matters, turn off Track Seen for the DocType in Customize Form.
+- The `_seen` marker on DocTypes with **Track Seen** turned on. Frappe has no hook for it. If that matters, turn Track Seen off. For a DocType of your own, untick it in the DocType. Customize Form does not have it, so for a DocType of Frappe or another app, add a Property Setter: applied on `DocType`, property `track_seen`, property type `Check`, value `0`. Names that are already in `_seen` stay.
 - What a System Manager can read in the database, logs or backups.
 
 ## Moving from Ghost
