@@ -77,7 +77,7 @@ A viewer list already on screen follows the schedule: it updates when a time win
 | Managers can review salary slips without anyone seeing them | Live Viewers and View History on, Selected Users: the managers, Selected DocTypes: Salary Slip |
 | Nobody sees anyone else on any form | Live Viewers on, Everyone, All DocTypes |
 | Support staff are the only ones ever shown | Live Viewers on, Everyone Except Selected Users: the support staff |
-| Hide everyone outside office hours | Live Viewers on, Everyone, Daily Time Window 18:00 to 09:00, Monday to Friday |
+| Hide everyone in the evening and at night | Live Viewers on, Everyone, Daily Time Window 18:00 to 09:00, all seven days |
 | Hide an auditor during the audit week only | Selected Users: the auditor, Date and Time Range for that week |
 
 ## How it works
