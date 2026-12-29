@@ -5,6 +5,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import frappe
+from frappe.desk.search import search_link
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
 
@@ -217,6 +218,15 @@ class TestPresenceSettings(IntegrationTestCase):
 		for at, want in (("2026-01-01 14:29:59", True), ("2026-01-01 14:30:00", False)):
 			got = v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at=at, settings=settings)
 			self.assertEqual(got, want, at)
+
+	def test_portal_users_are_offered(self):
+		"""The filters are the ones that presence_settings.js sets."""
+		portal_user = make_user("presence-portal@example.com", roles=())
+		self.assertEqual(frappe.db.get_value("User", portal_user, "user_type"), "Website User")
+		# Frappe reads the type of whoever is asking from the session, which a test has none of.
+		self.enterContext(patch.dict(frappe.session.data, user_type="System User"))
+		found = search_link("User", "presence-portal", filters={"enabled": 1, "ignore_user_type": 1})
+		self.assertIn(portal_user, [option["value"] for option in found])
 
 	def test_only_system_manager_can_change_settings(self):
 		frappe.set_user(USER)
