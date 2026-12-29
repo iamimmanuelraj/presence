@@ -108,9 +108,8 @@ def is_hidden(
 	return _in_schedule(settings, moment)
 
 
-def can_see_hidden(viewer: str, settings=None) -> bool:
+def can_see_hidden(viewer: str, settings) -> bool:
 	"""Whether ``viewer`` holds a role that sees hidden users anyway."""
-	settings = settings or get_settings()
 	exempt = {row.role for row in settings.exempt_roles if row.role}
 	if not exempt or not viewer or viewer in ALWAYS_VISIBLE:
 		return False
@@ -118,32 +117,24 @@ def can_see_hidden(viewer: str, settings=None) -> bool:
 
 
 def visible_viewers(
-	doctype: str | None,
-	viewers: Iterable[str],
-	recipients: Iterable[str],
-	at: datetime | str | None = None,
-	settings=None,
+	doctype: str | None, viewers: Iterable[str], moment: datetime, settings
 ) -> dict[str, list[str]]:
-	"""For each recipient, the viewers of a document that recipient may see.
+	"""For each viewer of a document, the viewers that they may see.
 
-	Order is kept and duplicates are dropped. Each recipient always sees
-	themselves when they are a viewer.
+	Order is kept and duplicates are dropped. Everyone always sees themselves.
 
 	A viewer who is no longer a user on this site is left out."""
-	settings = settings or get_settings()
-	moment = get_datetime(at) if at else now_datetime()
-	recipients = list(dict.fromkeys(r for r in recipients if r))
-	viewers = list(dict.fromkeys(v for v in viewers if v))
-	users = set(frappe.get_all("User", filters={"name": ("in", viewers)}, pluck="name"))
-	viewers = [v for v in viewers if v in users]
+	asked = list(dict.fromkeys(v for v in viewers if v))
+	users = set(frappe.get_all("User", filters={"name": ("in", asked)}, pluck="name"))
+	viewers = [v for v in asked if v in users]
 	hidden = {v for v in viewers if is_hidden(v, FEATURE_LIVE_VIEWERS, doctype, moment, settings)}
 
 	result = {}
-	for recipient in recipients:
-		if not hidden or can_see_hidden(recipient, settings):
-			result[recipient] = list(viewers)
+	for viewer in asked:
+		if not hidden or can_see_hidden(viewer, settings):
+			result[viewer] = list(viewers)
 		else:
-			result[recipient] = [v for v in viewers if v == recipient or v not in hidden]
+			result[viewer] = [v for v in viewers if v == viewer or v not in hidden]
 	return result
 
 
@@ -155,7 +146,7 @@ def live_viewers(doctype: str | None, viewers: list[str]) -> dict:
 	settings = get_settings()
 	moment = now_datetime()
 	return {
-		"lists": visible_viewers(doctype, viewers, viewers, moment, settings),
+		"lists": visible_viewers(doctype, viewers, moment, settings),
 		"change_in": _seconds_to_next_change(settings, doctype, moment),
 	}
 
