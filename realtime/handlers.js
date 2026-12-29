@@ -34,7 +34,12 @@ const is_document = (doctype, docname) =>
 	is_text(doctype) && (is_text(docname) || Number.isSafeInteger(docname));
 
 function presence_handlers(socket) {
-	for (const event of TAKEN_OVER) socket.removeAllListeners(event);
+	// Frappe adds its own listeners before those of any app, so its listener is the first one.
+	// The others belong to other apps and stay as they are, in the same order.
+	for (const event of TAKEN_OVER) {
+		const [frappe_listener] = socket.listeners(event);
+		if (frappe_listener) socket.removeListener(event, frappe_listener);
+	}
 
 	// The keys of the documents this client has open.
 	socket.presence_open_documents = new Set();
