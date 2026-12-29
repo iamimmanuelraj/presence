@@ -13,6 +13,7 @@ import time
 from functools import partial
 from unittest.mock import Mock, patch
 
+from frappe.realtime.registry import Registry
 from frappe.tests import UnitTestCase
 
 from presence.realtime import handlers
@@ -273,6 +274,51 @@ class TestRealtimeHandlers(UnitTestCase):
 			self.assertEqual(handlers.open_documents, {})
 
 		asyncio.run(run())
+
+	def test_presence_stands_where_frappe_stood(self):
+		"""Handlers run in the order they were registered, on every site of the bench."""
+		asked = []
+
+		async def frappe_handler(socket, *args):
+			asked.append(args)
+
+		def before(): ...
+		def after(): ...
+
+		registry = Registry()
+		with registry.importing_app("first"):
+			registry.on("doc_open")(before)
+		registry.on("doc_open", allow_guest=True)(frappe_handler)
+		with registry.importing_app("last"):
+			registry.on("doc_open")(after)
+		self.enterContext(patch.object(handlers, "realtime", registry))
+		self.enterContext(patch.dict(handlers.replaced))
+		handlers.take_over("doc_open", handlers.doc_open)
+
+		registered = registry.handlers_for("doc_open")
+		self.assertEqual([handler.fn for handler in registered], [before, handlers.doc_open, after])
+		self.assertEqual((registered[1].app, registered[1].allow_guest), ("frappe", True))
+
+		# A site without Presence keeps the handler that stood there.
+		alice = Socket(ALICE)
+		alice.installed_apps = ("frappe",)
+		asyncio.run(handlers.doc_open(alice, "ToDo", "T-1"))
+		self.assertEqual((asked, alice.sent), ([("ToDo", "T-1")], []))
+
+	def test_presence_filters_also_when_there_is_nothing_to_replace(self):
+		registry = Registry()
+		with (
+			patch.object(handlers, "realtime", registry),
+			self.assertLogs(handlers.logger, "WARNING"),
+		):
+			handlers.take_over("doc_open", handlers.doc_open)
+		self.assertEqual([handler.fn for handler in registry.handlers_for("doc_open")], [handlers.doc_open])
+
+	def test_the_events_are_taken_over(self):
+		for event, frappe_handler in handlers.replaced.items():
+			registered = [handler.fn for handler in handlers.realtime.handlers_for(event)]
+			self.assertEqual(registered.count(getattr(handlers, event)), 1)
+			self.assertNotIn(frappe_handler, registered)
 
 	def test_every_document_has_a_key_of_its_own(self):
 		key = handlers.document_key

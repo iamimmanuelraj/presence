@@ -9,10 +9,9 @@ file, ``realtime/handlers.js`` at the root of the repository.
 
 Frappe's own ``doc_open`` and ``doc_close`` handlers send every viewer's name to
 everyone in the room. To keep hidden users off the wire, Presence takes those two
-events over: Frappe's handlers are unregistered and replaced with the ones
-below. The replacements run on every site served by the realtime process; on a
-site without Presence installed they call Frappe's own handler unchanged, so other
-sites keep Frappe's exact behaviour.
+events over: the handlers below take the place of Frappe's. They run on every site
+served by the realtime process. On a site without Presence they call the handler that
+they replaced, so other sites keep Frappe's exact behavior.
 
 On a site with Presence, each viewer is sent their own list, worked out by
 presence.visibility, the same rules the REST API and the Node server use. If the
@@ -23,7 +22,8 @@ fails closed.
 import asyncio
 import json
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 
 from frappe.realtime import Socket, realtime
 from frappe.realtime import handlers as frappe_handlers
@@ -34,7 +34,9 @@ logger = logging.getLogger("presence.realtime")
 
 APP = "presence"
 LEFT = "presence_left"  # set on a socket that has disconnected
-TAKEN_OVER = {
+
+# What Presence stands in for, and hands over to on a site without Presence: event -> handler
+replaced: dict[str, Callable] = {
 	"doc_open": frappe_handlers.doc_open,
 	"doc_close": frappe_handlers.doc_close,
 }
@@ -86,55 +88,60 @@ def is_document(sent: tuple) -> bool:
 	return len(sent) == 2 and is_text(sent[0]) and (is_text(sent[1]) or type(sent[1]) is int)
 
 
-def take_over_frappe_viewer_events() -> None:
-	"""Unregister Frappe's doc_open and doc_close handlers. Safe to call twice."""
-	for event, frappe_fn in TAKEN_OVER.items():
-		registered = realtime.handlers_for(event)
-		registered[:] = [handler for handler in registered if handler.fn is not frappe_fn]
+async def doc_open(socket: Socket, *args) -> None:
+	if APP not in socket.installed_apps:
+		return await replaced["doc_open"](socket, *args)
+	if not is_document(args):
+		return
 
-
-take_over_frappe_viewer_events()
-
-
-# Registered as core handlers so they also run on sites without Presence, where
-# they hand straight back to Frappe.
-with realtime.importing_app(CORE_APP):
-
-	@realtime.on("doc_open", allow_guest=True)
-	async def doc_open(socket: Socket, *args) -> None:
-		if APP not in socket.installed_apps:
-			return await frappe_handlers.doc_open(socket, *args)
-		if not is_document(args):
+	doctype, docname = args
+	key = (socket.namespace, document_key(doctype, docname))
+	viewer = Viewer(socket, doctype, docname)
+	if key not in open_documents or socket.sid not in open_documents[key].viewers:
+		request = (socket.sid, *key)
+		opening[request] = viewer
+		try:
+			allowed = await socket.has_permission(doctype, str(docname))
+		finally:
+			wanted = opening.get(request) is viewer
+			if wanted:
+				del opening[request]
+		# Not wanted: closed or opened again in the meantime. The client can also be gone by
+		# now, and its events can run after its disconnect.
+		if not wanted or not allowed or socket.get(LEFT):
 			return
+	document = open_documents.setdefault(key, OpenDocument())
+	document.viewers[socket.sid] = viewer
+	await update_viewers(document)
 
-		doctype, docname = args
-		key = (socket.namespace, document_key(doctype, docname))
-		viewer = Viewer(socket, doctype, docname)
-		if key not in open_documents or socket.sid not in open_documents[key].viewers:
-			request = (socket.sid, *key)
-			opening[request] = viewer
-			try:
-				allowed = await socket.has_permission(doctype, str(docname))
-			finally:
-				wanted = opening.get(request) is viewer
-				if wanted:
-					del opening[request]
-			# Not wanted: closed or opened again in the meantime. The client can also be gone by
-			# now, and its events can run after its disconnect.
-			if not wanted or not allowed or socket.get(LEFT):
-				return
-		document = open_documents.setdefault(key, OpenDocument())
-		document.viewers[socket.sid] = viewer
-		await update_viewers(document)
 
-	@realtime.on("doc_close", allow_guest=True)
-	async def doc_close(socket: Socket, *args) -> None:
-		if APP not in socket.installed_apps:
-			return await frappe_handlers.doc_close(socket, *args)
-		if not is_document(args):
-			return
+async def doc_close(socket: Socket, *args) -> None:
+	if APP not in socket.installed_apps:
+		return await replaced["doc_close"](socket, *args)
+	if not is_document(args):
+		return
 
-		await close(socket, (socket.namespace, document_key(*args)))
+	await close(socket, (socket.namespace, document_key(*args)))
+
+
+def take_over(event: str, handler: Callable) -> None:
+	"""Put Presence's handler in the place of Frappe's, so that every app's handlers keep their order.
+
+	It stays a handler of Frappe's own, which runs on every site. On a bench that still has the
+	Ghost app, Ghost's handler already stands there, and sites without Presence keep that one."""
+	registered = realtime.handlers_for(event)
+	place = next((i for i, other in enumerate(registered) if other.app == CORE_APP), None)
+	if place is None:
+		logger.warning("presence: Frappe no longer handles %s, so Presence adds its own handler", event)
+		with realtime.importing_app(CORE_APP):
+			realtime.on(event, allow_guest=True)(handler)
+	else:
+		replaced[event] = registered[place].fn
+		registered[place] = replace(registered[place], fn=handler)
+
+
+take_over("doc_open", doc_open)
+take_over("doc_close", doc_close)
 
 
 @realtime.on("disconnect", allow_guest=True)
