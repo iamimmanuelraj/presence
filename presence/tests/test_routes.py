@@ -11,13 +11,14 @@
 The realtime servers themselves are exercised end to end by
 presence/tests/realtime_e2e.js against a running bench (see the README)."""
 
-from unittest.mock import patch
+import json
 
 import frappe
+from frappe.deferred_insert import insert_record
 from frappe.desk.form.load import getdoc
 from frappe.tests import IntegrationTestCase
 from frappe.tests.test_api import FrappeAPITestCase
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils.background_jobs import get_redis_connection_without_auth
 
 from presence import visibility as v
 from presence.api.realtime import SECRET_HEADER, get_shared_secret
@@ -125,54 +126,38 @@ class TestViewHistory(IntegrationTestCase):
 		self.assertNotIn(HIDDEN, view_logs(self.doc))
 
 	def test_schedule_is_judged_at_the_moment_of_the_view(self):
-		now = now_datetime()
 		set_settings(
 			enabled=1,
 			hide_view_history=1,
 			schedule=v.SCHEDULE_RANGE,
-			from_datetime=add_to_date(now, hours=1),
-			to_datetime=add_to_date(now, hours=2),
+			from_datetime="2026-01-14 10:00:00",
+			to_datetime="2026-01-14 11:00:00",
 		)
-		self.open_as(HIDDEN)
-		self.assertIn(HIDDEN, view_logs(self.doc))
+		# Logged today, long after the views: Frappe can defer these inserts.
+		for at, kept in (("09:59:00", True), ("10:30:00", False), ("11:00:00", True)):
+			with self.subTest(at):
+				self.insert_later(HIDDEN, creation=f"2026-01-14 {at}")
+				self.assertEqual(HIDDEN in view_logs(self.doc), kept)
+				frappe.db.delete("View Log", {"reference_name": self.doc.name})
 
-		frappe.db.delete("View Log", {"reference_name": self.doc.name})
-		later = add_to_date(now, minutes=90)
-		with patch("frappe.model.document.now", return_value=str(later)):
-			self.open_as(HIDDEN)
-		self.assertNotIn(HIDDEN, view_logs(self.doc))
+	def insert_later(self, user, **values):
+		"""Log a view the way Frappe's scheduler does for a view that it deferred."""
+		view = {"viewed_by": user, "reference_doctype": self.doc.doctype, "reference_name": self.doc.name}
+		insert_record({"doctype": "View Log", **view, **values}, "View Log")
 
 	def test_deferred_insert_route(self):
 		"""Frappe defers View Log inserts on read replicas and flushes them later."""
-		from frappe.deferred_insert import insert_record
-
 		set_settings(enabled=1, hide_view_history=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
 		for user in (HIDDEN, VISIBLE):
-			insert_record(
-				{
-					"doctype": "View Log",
-					"viewed_by": user,
-					"reference_doctype": self.doc.doctype,
-					"reference_name": self.doc.name,
-				},
-				"View Log",
-			)
+			self.insert_later(user)
 		self.assertEqual(view_logs(self.doc), [VISIBLE])
-
-	def test_no_list_update_names_the_hidden_viewer(self):
-		set_settings(enabled=1, hide_view_history=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
-		with patch("frappe.model.document.frappe.publish_realtime") as publish:
-			self.open_as(HIDDEN)
-		for call in publish.call_args_list:
-			message = call.kwargs.get("message") or (call.args[1] if len(call.args) > 1 else {})
-			self.assertNotEqual((message or {}).get("doctype"), "View Log", call)
 
 
 class TestViewHistoryOverHTTP(FrappeAPITestCase):
 	"""The REST and RPC routes the JS and React SDKs use.
 
-	The test client answers on its own database connection, so this test
-	commits its data and removes it afterwards."""
+	The test client answers on its own database connection, so these tests
+	commit their data and remove it afterwards."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -188,6 +173,28 @@ class TestViewHistoryOverHTTP(FrappeAPITestCase):
 		set_settings()
 		frappe.db.commit()  # nosemgrep
 		super().tearDown()
+
+	def test_no_list_update_names_the_hidden_viewer(self):
+		"""What the realtime server hears, and would pass on to every open View Log list."""
+		doc = frappe.get_doc({"doctype": TRACKED_DOCTYPE, "title": "Budget"}).insert()
+		set_settings(enabled=1, hide_view_history=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
+		frappe.db.commit()  # nosemgrep
+
+		with get_redis_connection_without_auth().pubsub(ignore_subscribe_messages=True) as events:
+			events.subscribe("events")
+			events.get_message(timeout=1)  # the subscription itself
+			for user in (HIDDEN, VISIBLE):
+				with self.set_user(user):
+					getdoc(doc.doctype, doc.name)
+					frappe.db.commit()  # nosemgrep: Frappe sends the updates after a commit
+			heard = []
+			while event := events.get_message(timeout=0.5):
+				heard.append(json.loads(event["data"]))
+
+		heard = [event for event in heard if event["namespace"] == frappe.local.site]
+		updates = [event["message"] for event in heard if event["event"] == "list_update"]
+		viewers = [update["user"] for update in updates if update["doctype"] == "View Log"]
+		self.assertEqual(viewers, [VISIBLE])
 
 	def test_rest_and_rpc_never_return_hidden_views(self):
 		frappe.set_user("Administrator")
