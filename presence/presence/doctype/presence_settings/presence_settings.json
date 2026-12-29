@@ -61,7 +61,7 @@
   },
   {
    "default": "0",
-   "description": "Don't keep new View Log entries for hidden users, so these views don't appear in a document's view history, the View Log list, reports or the API. Views from before this was switched on, or from outside the schedule, stay.",
+   "description": "Keep no new View Log entries for hidden users. These views do not appear in a document's view history, the View Log list, reports or the API. Views from before this was switched on, or from outside the schedule, stay.",
    "fieldname": "hide_view_history",
    "fieldtype": "Check",
    "label": "View History"
@@ -82,7 +82,7 @@
   },
   {
    "depends_on": "eval:doc.user_scope!='Everyone'",
-   "description": "With Selected Users, tick Own Time Window on a row to hide that user only between its From and To times each day, on the days ticked under When to Hide. Other rows follow the schedule under When to Hide.",
+   "description": "With Selected Users, tick Own Time Window on a row to hide that user only between its From Time and To Time, on the days ticked under When to Hide. Other rows follow the schedule under When to Hide.",
    "fieldname": "users",
    "fieldtype": "Table",
    "label": "Users",
@@ -231,7 +231,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 17:13:41.934526",
+ "modified": "2026-12-29 17:32:57.501028",
  "modified_by": "Administrator",
  "module": "Presence",
  "name": "Presence Settings",
