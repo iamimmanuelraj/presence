@@ -6,7 +6,7 @@
 - View history: the form load that Desk and the SDKs call (getdoc), Frappe's
   deferred insert, the REST resource API, the RPC list method and get_count.
 - Live viewers: the endpoint the Node realtime server asks, per recipient,
-  with exempt roles, and its socket-secret guard.
+  with exempt roles, and its shared-secret guard.
 
 The realtime servers themselves are exercised end to end by
 presence/tests/realtime_e2e.js against a running bench (see the README)."""
@@ -16,12 +16,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.desk.form.load import getdoc
-from frappe.realtime import get_socketio_secret
 from frappe.tests import IntegrationTestCase
 from frappe.tests.test_api import FrappeAPITestCase
 from frappe.utils import add_to_date, now_datetime
 
 from presence import visibility as v
+from presence.api.realtime import SECRET_HEADER, get_shared_secret
 from presence.tests.utils import (
 	AUDITOR_ROLE,
 	ROLE,
@@ -249,6 +249,15 @@ class TestLiveViewerLists(IntegrationTestCase):
 		self.assertEqual(lists[HIDDEN], [HIDDEN, VISIBLE, AUDITOR])
 		self.assertEqual(lists[AUDITOR], [HIDDEN, VISIBLE, AUDITOR])
 
+	def test_only_users_of_the_site_are_shown(self):
+		old = make_user("presence-before-rename@example.com")
+		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": old}])
+		new = frappe.rename_doc("User", old, "presence-after-rename@example.com")
+		viewers = [old, new, VISIBLE, "Administrator"]
+		lists = v.visible_viewers(TRACKED_DOCTYPE, viewers, viewers)
+		self.assertEqual(lists[VISIBLE], [VISIBLE, "Administrator"])
+		self.assertEqual(lists[new], [new, VISIBLE, "Administrator"])
+
 	def test_everyone_hidden(self):
 		set_settings(enabled=1, hide_live_viewers=1)
 		lists = self.lists()
@@ -290,28 +299,24 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 		super().setUpClass()
 		setup_fixtures()
 
-	def call(self, secret, signed_in=True):
-		headers = {"X-Frappe-Socket-Secret": secret} if secret else {}
-		params = {"doctype": TRACKED_DOCTYPE, "users": frappe.as_json([HIDDEN, VISIBLE])}
-		if signed_in:
-			params["sid"] = self.sid
-			frappe.db.commit()  # nosemgrep: signing in writes on this connection
-		return self.get(self.method("presence.api.realtime.viewer_lists"), params, headers=headers)
+	def call(self, secret):
+		headers = {SECRET_HEADER: secret} if secret else {}
+		body = {"doctype": TRACKED_DOCTYPE, "users": [HIDDEN, VISIBLE]}
+		return self.post(self.method("presence.api.realtime.viewer_lists"), body, headers=headers)
 
-	def test_needs_the_socket_secret(self):
+	def test_needs_the_shared_secret(self):
 		self.assertEqual(self.call(None).status_code, 403)
 		self.assertEqual(self.call("wrong-secret").status_code, 403)
 
-	def test_needs_a_signed_in_viewer(self):
-		self.assertEqual(self.call(get_socketio_secret(), signed_in=False).status_code, 403)
-
-	def test_returns_lists_with_the_secret(self):
+	def test_the_secret_is_enough(self):
+		"""No session is needed: the viewer who left may have signed out."""
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
 		frappe.db.commit()  # nosemgrep: the test client reads through its own connection
 		try:
-			res = self.call(get_socketio_secret())
+			res = self.call(get_shared_secret())
 			self.assertEqual(res.status_code, 200)
-			self.assertEqual(res.json["message"], {HIDDEN: [HIDDEN, VISIBLE], VISIBLE: [VISIBLE]})
+			lists = {HIDDEN: [HIDDEN, VISIBLE], VISIBLE: [VISIBLE]}
+			self.assertEqual(res.json["message"], {"lists": lists, "change_in": None})
 		finally:
 			set_settings()
 			frappe.db.commit()  # nosemgrep
