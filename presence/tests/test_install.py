@@ -155,12 +155,17 @@ class TestImportFromGhost(IntegrationTestCase):
 		self.assertEqual([(r.user, r.own_window) for r in s.users], [(USER, 0)])
 		self.assertEqual([r.role for r in s.exempt_roles], [ROLE])
 
-	def test_v0_with_a_user_listed_twice(self):
+	def test_v0_with_a_name_listed_twice(self):
 		set_ghost_singles({"hide_document_viewers_globally": "0"})
-		make_table("User List", V0_TABLES["User List"])
-		add_rows("User List", "users_list", [{"users_list": USER}, {"users_list": USER}])
-		self.assertTrue(import_from_ghost())
-		self.assertEqual([r.user for r in self.settings().users], [USER])
+		for doctype, field, table, name in (
+			("User List", "users_list", "users", USER),
+			("DocType List", "doctype_list", "doctypes", TRACKED_DOCTYPE),
+		):
+			with self.subTest(doctype):
+				make_table(doctype, V0_TABLES[doctype])
+				add_rows(doctype, field, [{field: name}, {field: name}])
+				self.assertTrue(import_from_ghost(force=True))
+				self.assertEqual(len(self.settings().get(table)), 1)
 
 	def test_current_layout_with_a_list_that_is_gone(self):
 		"""Every DocType or user in Ghost's list was deleted since."""
