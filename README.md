@@ -21,7 +21,7 @@ The hiding happens on the server, so it holds however a document is reached: Des
 
 ## Features
 
-Every feature has its own switch, and every rule can be combined with every other.
+Every feature has its own switch. Who, where and when to hide can be combined in every way, with one exception: Own Time Window needs Selected Users, and takes the place of When to Hide for that user. Only the ticked days still count.
 
 | Feature | What it hides |
 |---|---|
