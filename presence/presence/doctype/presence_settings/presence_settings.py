@@ -64,7 +64,7 @@ class PresenceSettings(Document):
 		self.validate_unique("exempt_roles", "role", _("Role"))
 
 	def on_update(self):
-		if self.enabled and not (self.hide_live_viewers or self.hide_view_history):
+		if cint(self.enabled) and not (cint(self.hide_live_viewers) or cint(self.hide_view_history)):
 			frappe.msgprint(
 				_("Presence is enabled but no feature is switched on, so nobody is hidden yet."),
 				indicator="orange",
@@ -80,7 +80,7 @@ class PresenceSettings(Document):
 		for row in self.users:
 			if not row.user:
 				frappe.throw(_("Row {0}: choose a user.").format(row.idx), title=_("Who to Hide"))
-			if not row.own_window:
+			if not cint(row.own_window):
 				continue
 			if self.user_scope != visibility.USERS_SELECTED:
 				frappe.throw(
@@ -92,7 +92,7 @@ class PresenceSettings(Document):
 					_("Row {0}: set both From Time and To Time for its own time window.").format(row.idx),
 					title=_("Who to Hide"),
 				)
-		if any(row.own_window for row in self.users):
+		if any(cint(row.own_window) for row in self.users):
 			self.validate_weekdays()
 
 	def validate_doctypes(self):
@@ -114,7 +114,7 @@ class PresenceSettings(Document):
 				frappe.throw(_("To must be after From."), title=_("When to Hide"))
 
 	def validate_weekdays(self):
-		if not any(self.get(day) for day in visibility.WEEKDAY_FIELDS):
+		if not any(cint(self.get(day)) for day in visibility.WEEKDAY_FIELDS):
 			frappe.throw(_("Tick at least one day."), title=_("When to Hide"))
 
 	def validate_unique(self, table, field, label):
