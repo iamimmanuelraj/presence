@@ -8,13 +8,14 @@ tests don't need Ghost installed."""
 
 from datetime import time
 from pathlib import Path
+from unittest import SkipTest
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_time
 
-from presence.install import import_from_ghost
-from presence.tests.utils import set_settings
+from presence.install import ghost_singles, import_from_ghost
+from presence.tests.utils import keep_settings, set_settings
 
 # Records every site has, so these tests create nothing that outlives them.
 USER = "Administrator"
@@ -54,6 +55,14 @@ def set_ghost_singles(values: dict) -> None:
 
 
 class TestImportFromGhost(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		tables = (*CURRENT_TABLES, *V0_TABLES)
+		if ghost_singles() or any(frappe.db.table_exists(doctype) for doctype in tables):
+			raise SkipTest("This site has data of the Ghost app, which these tests would delete.")
+		keep_settings(cls)
+
 	def setUp(self):
 		self.drop_ghost()
 		set_settings()

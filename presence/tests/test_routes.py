@@ -26,6 +26,7 @@ from presence.tests.utils import (
 	AUDITOR_ROLE,
 	ROLE,
 	TRACKED_DOCTYPE,
+	keep_settings,
 	make_doctype,
 	make_role,
 	make_user,
@@ -58,6 +59,7 @@ class TestViewHistory(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		setup_fixtures()
 
 	def setUp(self):
@@ -172,6 +174,7 @@ class TestViewHistoryOverHTTP(FrappeAPITestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		setup_fixtures()
 		frappe.db.commit()  # nosemgrep: the test client reads through its own connection
 
@@ -224,6 +227,7 @@ class TestLiveViewerLists(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		setup_fixtures()
 
 	def lists(self, doctype=TRACKED_DOCTYPE):
@@ -295,6 +299,7 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		setup_fixtures()
 
 	def call(self, secret):
@@ -324,6 +329,7 @@ class TestMyStatus(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		setup_fixtures()
 
 	def live_viewers(self, user, **arguments):

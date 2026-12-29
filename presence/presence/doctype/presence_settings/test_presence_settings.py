@@ -12,7 +12,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
 
 from presence import visibility as v
-from presence.tests.utils import make_doctype, make_role, make_user, set_settings
+from presence.tests.utils import keep_settings, make_doctype, make_role, make_user, set_settings
 
 USER = "presence-settings@example.com"
 
@@ -21,6 +21,7 @@ class TestPresenceSettings(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		keep_settings(cls)
 		make_role("Presence Test Role")
 		make_user(USER)
 
