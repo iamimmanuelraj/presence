@@ -16,7 +16,7 @@ When you install Presence on a site that still has the Ghost app (16.x or 0.x), 
 
 ## What Presence sends out
 
-Nothing leaves your site. The app has no analytics or tracking, and it doesn't send your data to the publisher or to anyone else. Its realtime handlers talk only to your own site's web server and your bench's Redis.
+Nothing leaves your site. The app has no analytics or tracking, and it doesn't send your data to the publisher or to anyone else. Its realtime handlers talk only to your own site's web server and database, and to your bench's Redis.
 
 ## Your host
 
