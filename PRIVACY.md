@@ -24,15 +24,17 @@ Whoever hosts your site, such as Frappe Cloud, handles its data under their own 
 
 ## Deleting the data
 
-Clear the rules in Presence Settings, or uninstall Presence from the site to remove its settings.
+Clear the rules in Presence Settings, or [uninstall Presence](README.md#uninstalling) from the site to remove its settings.
 
 Frappe keeps copies that can still name the users, DocTypes and roles you had chosen:
 
-- Presence Settings keeps a history of its changes, as Version records. They stay when you clear the rules.
+- Presence Settings keeps a history of its changes, as Version records. They stay when you clear the rules, and go when you uninstall Presence.
 - Uninstalling an app keeps a copy of its settings, as a Deleted Document record.
-- Uninstalling an app also makes a database backup in the site's `private/backups` folder, unless you run it with `--no-backup`.
+- Uninstalling an app with `bench` also makes a database backup in the site's `private/backups` folder, unless you run it with `--no-backup`. Backups you made earlier hold the settings too.
 
 In Desk, a System Manager can delete the Deleted Document record, and Administrator the Version records.
+
+The random secret in the bench's Redis also stays after you uninstall Presence. It holds nothing about your users.
 
 ## Questions
 
