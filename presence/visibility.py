@@ -15,9 +15,9 @@ A user is hidden for a feature when all of these hold:
    Selected Users").
 3. The DocType is in scope ("All DocTypes", "Selected DocTypes" or "All
    DocTypes Except Selected").
-4. The moment falls inside the schedule: the user's own time window when the
-   row has Own Time Window ticked, otherwise the global schedule ("Always", "Daily Time Window"
-   or "Date and Time Range").
+4. The moment falls inside the schedule: the user's own time window, or one of
+   them, when the user's rows have Own Time Window ticked, otherwise the global
+   schedule ("Always", "Daily Time Window" or "Date and Time Range").
 
 A viewer always sees themselves, and a viewer holding one of the "Roles That
 Can See Hidden Users" sees everyone.
@@ -63,7 +63,17 @@ ALWAYS_VISIBLE = frozenset(("Guest",))
 
 
 def get_settings():
-	return frappe.get_cached_doc(SETTINGS)
+	"""Presence Settings as they were last saved.
+
+	A request that reads them while an admin saves can put the older ones back in Frappe's
+	document cache, where they would stay for up to an hour. So the cached copy only counts
+	when it is as new as the database."""
+	settings = frappe.get_cached_doc(SETTINGS)
+	saved = frappe.db.get_single_value(SETTINGS, "modified", cache=False)
+	if saved and saved != get_datetime(settings.modified):
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		settings = frappe.get_doc(SETTINGS)
+	return settings
 
 
 def is_hidden(
@@ -87,19 +97,19 @@ def is_hidden(
 	if not _doctype_in_scope(settings, doctype):
 		return False
 
-	in_scope, row = _user_in_scope(settings, user)
+	in_scope, rows = _user_in_scope(settings, user)
 	if not in_scope:
 		return False
 
 	moment = get_datetime(at) if at else now_datetime()
-	if row is not None and row.get("own_window"):
-		return _in_daily_window(moment, row.from_time, row.to_time, _weekdays(settings))
+	if rows and all(row.own_window for row in rows):
+		days = _weekdays(settings)
+		return any(_in_daily_window(moment, row.from_time, row.to_time, days) for row in rows)
 	return _in_schedule(settings, moment)
 
 
-def can_see_hidden(viewer: str, settings=None) -> bool:
+def can_see_hidden(viewer: str, settings) -> bool:
 	"""Whether ``viewer`` holds a role that sees hidden users anyway."""
-	settings = settings or get_settings()
 	exempt = {row.role for row in settings.exempt_roles if row.role}
 	if not exempt or not viewer or viewer in ALWAYS_VISIBLE:
 		return False
@@ -107,32 +117,24 @@ def can_see_hidden(viewer: str, settings=None) -> bool:
 
 
 def visible_viewers(
-	doctype: str | None,
-	viewers: Iterable[str],
-	recipients: Iterable[str],
-	at: datetime | str | None = None,
-	settings=None,
+	doctype: str | None, viewers: Iterable[str], moment: datetime, settings
 ) -> dict[str, list[str]]:
-	"""For each recipient, the viewers of a document that recipient may see.
+	"""For each viewer of a document, the viewers that they may see.
 
-	Order is kept and duplicates are dropped. Each recipient always sees
-	themselves when they are a viewer.
+	Order is kept and duplicates are dropped. Everyone always sees themselves.
 
 	A viewer who is no longer a user on this site is left out."""
-	settings = settings or get_settings()
-	moment = get_datetime(at) if at else now_datetime()
-	recipients = list(dict.fromkeys(r for r in recipients if r))
-	viewers = list(dict.fromkeys(v for v in viewers if v))
-	users = set(frappe.get_all("User", filters={"name": ("in", viewers)}, pluck="name"))
-	viewers = [v for v in viewers if v in users]
+	asked = list(dict.fromkeys(v for v in viewers if v))
+	users = set(frappe.get_all("User", filters={"name": ("in", asked)}, pluck="name"))
+	viewers = [v for v in asked if v in users]
 	hidden = {v for v in viewers if is_hidden(v, FEATURE_LIVE_VIEWERS, doctype, moment, settings)}
 
 	result = {}
-	for recipient in recipients:
-		if not hidden or can_see_hidden(recipient, settings):
-			result[recipient] = list(viewers)
+	for viewer in asked:
+		if not hidden or can_see_hidden(viewer, settings):
+			result[viewer] = list(viewers)
 		else:
-			result[recipient] = [v for v in viewers if v == recipient or v not in hidden]
+			result[viewer] = [v for v in viewers if v == viewer or v not in hidden]
 	return result
 
 
@@ -144,7 +146,7 @@ def live_viewers(doctype: str | None, viewers: list[str]) -> dict:
 	settings = get_settings()
 	moment = now_datetime()
 	return {
-		"lists": visible_viewers(doctype, viewers, viewers, moment, settings),
+		"lists": visible_viewers(doctype, viewers, moment, settings),
 		"change_in": _seconds_to_next_change(settings, doctype, moment),
 	}
 
@@ -167,7 +169,7 @@ def _seconds_to_next_change(settings, doctype: str | None, moment: datetime) -> 
 		days = (moment.date(), moment.date() + timedelta(days=1))
 		changes.extend(datetime.combine(day, at) for day in days for at in times)
 	if settings.schedule == SCHEDULE_RANGE:
-		changes.extend(get_datetime(at) for at in (settings.from_datetime, settings.to_datetime) if at)
+		changes.extend(to_system_time(at) for at in (settings.from_datetime, settings.to_datetime) if at)
 
 	if not changes:
 		return None
@@ -186,6 +188,22 @@ def _seconds_to_next_change(settings, doctype: str | None, moment: datetime) -> 
 	return min(waits, default=None)
 
 
+def schedule_state(settings, at: datetime | str | None = None) -> str:
+	"""Whether the schedule hides anyone at the moment ``at``: "active", "waiting" or "ended"."""
+	moment = get_datetime(at) if at else now_datetime()
+	rows = settings.users if settings.user_scope == USERS_SELECTED else []
+	own_windows = [row for row in rows if row.own_window]
+	follows_schedule = not rows or len(own_windows) < len(rows)
+
+	if follows_schedule and _in_schedule(settings, moment):
+		return "active"
+	days = _weekdays(settings)
+	if any(_in_daily_window(moment, row.from_time, row.to_time, days) for row in own_windows):
+		return "active"
+	end = to_system_time(settings.to_datetime) if settings.schedule == SCHEDULE_RANGE else None
+	return "ended" if end and moment >= end and not own_windows else "waiting"
+
+
 def _doctype_in_scope(settings, doctype: str | None) -> bool:
 	scope = settings.doctype_scope or DOCTYPES_ALL
 	if scope == DOCTYPES_ALL:
@@ -199,16 +217,16 @@ def _doctype_in_scope(settings, doctype: str | None) -> bool:
 
 
 def _user_in_scope(settings, user: str):
-	"""(in scope, the user's row or None)."""
+	"""(in scope, the user's own rows)."""
 	scope = settings.user_scope or USERS_EVERYONE
 	if scope == USERS_EVERYONE:
-		return True, None
-	row = next((r for r in settings.users if r.user == user), None)
+		return True, []
+	rows = [row for row in settings.users if row.user == user]
 	if scope == USERS_SELECTED:
-		return row is not None, row
+		return bool(rows), rows
 	if scope == USERS_EXCEPT:
-		return row is None, None
-	return False, None
+		return not rows, []
+	return False, []
 
 
 def _weekdays(settings) -> set[int]:
@@ -222,8 +240,8 @@ def _in_schedule(settings, moment: datetime) -> bool:
 	if schedule == SCHEDULE_DAILY:
 		return _in_daily_window(moment, settings.from_time, settings.to_time, _weekdays(settings))
 	if schedule == SCHEDULE_RANGE:
-		start = get_datetime(settings.from_datetime) if settings.from_datetime else None
-		end = get_datetime(settings.to_datetime) if settings.to_datetime else None
+		start = to_system_time(settings.from_datetime)
+		end = to_system_time(settings.to_datetime)
 		if start and moment < start:
 			return False
 		if end and moment >= end:
@@ -253,6 +271,16 @@ def _in_daily_window(moment: datetime, start, end, weekdays: set[int]) -> bool:
 		return today in weekdays and start <= clock < end
 	# Past midnight.
 	return (today in weekdays and clock >= start) or (yesterday in weekdays and clock < end)
+
+
+def to_system_time(value) -> datetime | None:
+	"""A date and time in the system time zone, without its zone, as Frappe keeps them.
+
+	Clients of the API can send one with a zone, such as "2026-01-01T09:00:00Z"."""
+	moment = get_datetime(value) if value else None
+	if moment and moment.tzinfo:
+		moment = moment.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+	return moment
 
 
 def _to_time(value) -> time | None:

@@ -4,7 +4,6 @@ app_publisher = "Immanuel Raj"
 app_description = "Control who shows up as viewing a document: hide users from the live viewer list and view history, by user, DocType and schedule."
 app_email = "iamimmanuelraj@gmail.com"
 app_license = "agpl-3.0"
-app_logo_url = "/assets/presence/images/presence-logo.svg"
 app_home = "/desk/presence-settings"
 
 # Installation
@@ -19,7 +18,7 @@ after_install = "presence.install.after_install"
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": app_logo_url,
+		"logo": "/assets/presence/images/presence-logo.svg",
 		"title": app_title,
 		"route": app_home,
 		"has_permission": "presence.api.has_app_permission",

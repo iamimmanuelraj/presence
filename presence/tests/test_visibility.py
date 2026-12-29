@@ -115,7 +115,7 @@ def expected_hidden(case, feature, user, doctype, moment):
 
 class TestEveryCombination(IntegrationTestCase):
 	def test_is_hidden_every_combination(self):
-		"""2 x 2 x 2 x 3 x 3 x 3 x 2 settings, for 2 features, 2 users, 2 DocTypes and 5 moments."""
+		"""288 combinations of settings, for 2 features, 2 users, 2 DocTypes and 5 moments."""
 		cases = list(
 			product(
 				(0, 1),  # enabled
@@ -141,7 +141,7 @@ class TestEveryCombination(IntegrationTestCase):
 				checked += 1
 				if got != want:
 					failures.append((case, feature, user, doctype, moment, got, want))
-		self.assertGreater(checked, 5000)
+		self.assertEqual(checked, 288 * 2 * 2 * 2 * 5)
 		self.assertEqual(failures, [], f"{len(failures)} of {checked} combinations wrong")
 
 	def test_guest_and_empty_user_are_never_hidden(self):

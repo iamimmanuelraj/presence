@@ -9,7 +9,7 @@
 	</p>
 </div>
 
-Frappe shows the people who are looking at a form as avatars at the top of it, and keeps a View Log of who opened which document. Presence lets a System Manager hide chosen users from both, on chosen DocTypes, at chosen times.
+Frappe shows who is viewing a form as avatars at the top of it: the live viewer list. It also keeps a View Log of who opened which document. With Presence, a System Manager hides chosen users from both, on chosen DocTypes, at chosen times.
 
 The hiding happens on the server, so it holds however a document is reached: Desk, the [Frappe JS SDK](https://github.com/frappe/frappe-js-sdk), the [Frappe React SDK](https://github.com/The-Commit-Company/frappe-react-sdk), the REST and RPC API, or a raw Socket.IO connection.
 
@@ -21,12 +21,12 @@ The hiding happens on the server, so it holds however a document is reached: Des
 
 ## Features
 
-Every feature has its own switch, and every rule can be combined with every other.
+Every feature has its own switch. Who, where and when to hide can be combined in every way, with one exception: Own Time Window needs Selected Users, and takes the place of When to Hide for that user. Only the ticked days still count.
 
 | Feature | What it hides |
 |---|---|
-| **Live Viewers** | Hidden users are left out of the "who's viewing" avatars on every other viewer's screen. The name never reaches their browser. |
-| **View History** | Views by hidden users are not kept in View Log, so they never appear in a form's view history, the View Log list, reports or the API. |
+| **Live Viewers** | Hidden users are left out of the live viewer list on every other viewer's screen. The name never reaches their browser. |
+| **View History** | View Log keeps no new views by hidden users. They do not appear in a form's view history, the View Log list, reports or the API. Views that were logged earlier, or outside the schedule, stay. |
 
 Each feature applies to the users, DocTypes and times you choose:
 
@@ -35,16 +35,16 @@ Each feature applies to the users, DocTypes and times you choose:
 | **Who to Hide** | Everyone, Selected Users, or Everyone Except Selected Users |
 | **Where to Hide** | All DocTypes, Selected DocTypes, or All DocTypes Except Selected |
 | **When to Hide** | Always, a Daily Time Window on chosen weekdays, or a Date and Time Range |
-| **Per-user windows** | With Selected Users, tick Own Time Window on a row to give that user their own From and To time, for example "hide Bob from 13:00 to 14:00 on weekdays" |
+| **Own Time Window** | With Selected Users, a row can have its own From and To time. For example: "hide Bob from 13:00 to 14:00 on weekdays". Add the user again for a second window |
 | **Exceptions** | Roles That Can See Hidden Users still see everyone in the live viewer list |
 
 A user is hidden when Presence is enabled, the feature is on, and the user, the DocType and the moment are all in scope. Everyone always sees themselves.
 
-Daily windows use the system time zone from System Settings. A window whose end is before its start runs past midnight and belongs to the day it starts on: 22:00 to 06:00 on Monday covers Monday night and Tuesday morning.
+Daily windows use the system time zone from System Settings. The form shows the From and To of a date range in the time zone of whoever opens it, like every date and time in Desk. A window whose end is before its start runs past midnight and belongs to the day it starts on: 22:00 to 06:00 on Monday covers Monday night and Tuesday morning.
 
 ## Installation
 
-Presence needs Frappe v16. It works with both of Frappe's realtime servers (Node, the default, and Python), and is tested on MariaDB and SQLite sites.
+Presence needs Frappe v16. It works with both of Frappe's realtime servers (Node, the default, and Python), and is tested on MariaDB, which CI uses, and on SQLite.
 
 ```bash
 cd ~/frappe-bench
@@ -55,7 +55,7 @@ bench restart
 
 Restart the realtime server after installing or updating Presence, so it loads Presence's handlers: `bench restart` in production, or restart `bench socketio` in development.
 
-Presence's realtime handlers ask your site's web server who may see whom. They call `webserver_host` and `webserver_port` from `common_site_config.json`, or the same machine when `webserver_host` is not set. If the web server runs on another machine or in another container than the realtime server, set it once: with Frappe Manager, for example, `bench set-config -g webserver_host frappe`, then restart the realtime server. Until the web server can be reached, nobody is shown as a viewer, and the Node realtime server's log says why.
+Presence's realtime handlers ask your site's web server who may see whom. They call `webserver_host` and `webserver_port` from `common_site_config.json`, or the same machine when `webserver_host` is not set. If the web server runs on another machine or in another container than the realtime server, set `webserver_host` once and restart the realtime server. With Frappe Manager, for example, run `bench set-config -g webserver_host frappe`. Until the web server can be reached, nobody is shown as a viewer, and the Node realtime server's log says why.
 
 Then open **Presence Settings** from the apps screen or the awesomebar.
 
@@ -68,7 +68,7 @@ Then open **Presence Settings** from the apps screen or the awesomebar.
 5. Under **When to Hide**, keep Always or set a daily window or a date range.
 6. Under **Exceptions**, add any roles that should still see everyone, such as an auditor role.
 
-A viewer list already on screen follows the schedule: it updates when a time window starts or ends. After you save changes to the settings, the schedule included, it updates the next time someone opens or closes that document.
+A live viewer list on screen follows the schedule: it updates when a time window starts or ends. After you save changes to the settings, the schedule included, it updates the next time someone opens or closes that document.
 
 ### Examples
 
@@ -77,51 +77,62 @@ A viewer list already on screen follows the schedule: it updates when a time win
 | Managers can review salary slips without anyone seeing them | Live Viewers and View History on, Selected Users: the managers, Selected DocTypes: Salary Slip |
 | Nobody sees anyone else on any form | Live Viewers on, Everyone, All DocTypes |
 | Support staff are the only ones ever shown | Live Viewers on, Everyone Except Selected Users: the support staff |
-| Hide everyone outside office hours | Live Viewers on, Everyone, Daily Time Window 18:00 to 09:00, Monday to Friday |
-| Hide an auditor during the audit week only | Selected Users: the auditor, Date and Time Range for that week |
+| Hide everyone in the evening and at night | Live Viewers on, Everyone, Daily Time Window 18:00 to 09:00, all seven days |
+| Hide an auditor during the audit week only | Live Viewers and View History on, Selected Users: the auditor, Date and Time Range for that week |
 
 ## How it works
 
 All rules live in one place, `presence/visibility.py`, and every route asks it.
 
-- **Live Viewers.** Frappe sends the viewer list from its realtime server when someone opens or closes a form. Presence takes over Frappe's `doc_open` and `doc_close` realtime events through Frappe's own per-app realtime extension point: `realtime/handlers.js` for the Node server and `presence/realtime/handlers.py` for the Python server. Each viewer is sent their own list when they open a document, and again only when that list changes. On a bench that serves several sites, sites without Presence keep Frappe's exact behaviour. If Presence can't read its rules, for example while the web server restarts, each viewer is sent only themselves, and the right list follows once it can.
+- **Live Viewers.** Frappe sends the live viewer list from its realtime server when someone opens or closes a form. Presence takes over Frappe's `doc_open` and `doc_close` realtime events through Frappe's own per-app realtime extension point: `realtime/handlers.js` for the Node server and `presence/realtime/handlers.py` for the Python server. Each viewer is sent their own list when they open a document, and again only when that list changes. On a bench that serves several sites, sites without Presence keep Frappe's exact behavior. If Presence cannot read its rules, for example while the web server restarts, each viewer is sent only themselves, and the right list follows once it can.
 - **View History.** A `View Log` `after_insert` hook removes the entry when its viewer is hidden, judged at the moment of the view. This covers Frappe's deferred inserts too. No Deleted Document copy is kept, and the realtime list update that would name the viewer is not sent.
-- **For your own apps.** `presence.api.get_my_status` tells a signed-in user whether they are hidden right now, for each feature, so an SDK app can show a "you're hidden" badge.
+- **For your own apps.** `presence.api.get_my_status` tells a signed-in user, for each feature, whether they are hidden right now. An SDK app can use it for a "you are hidden" badge. Pass a `doctype` to ask about that DocType. Without one, the answer is `true` when there is any DocType where the user is hidden.
 
-Apart from that realtime takeover, Presence uses only Frappe's documented extension points: DocTypes, `doc_events` and `add_to_apps_screen`. It overrides none of Desk's JavaScript and patches nothing in Frappe's code.
+Apart from that realtime takeover, Presence uses only Frappe's own extension points: DocTypes, whitelisted API methods, and the hooks `doc_events`, `add_to_apps_screen`, `app_home` and `after_install`. It overrides none of Desk's JavaScript and patches nothing in Frappe's code.
 
-## What Presence doesn't hide
+## What Presence does not hide
 
 - Edits. Who changed a document stays in its version history and timeline, as an audit trail should.
-- The `_seen` marker on DocTypes with **Track Seen** turned on. Frappe has no hook for it. If that matters, turn off Track Seen for the DocType in Customize Form.
+- The `_seen` marker on DocTypes with **Track Seen** turned on. Frappe has no hook for it. If that matters, turn Track Seen off. For a DocType of your own, untick it in the DocType. Customize Form does not have it, so for a DocType of Frappe or another app, add a Property Setter: applied on `DocType`, property `track_seen`, property type `Check`, value `0`. Names that are already in `_seen` stay.
 - What a System Manager can read in the database, logs or backups.
 
 ## Moving from Ghost
 
-Presence was called Ghost until it was renamed. Frappe can't rename an installed app, so a site moves over in three steps:
+Presence was called Ghost until it was renamed. Frappe cannot rename an installed app, so a site moves over in three steps.
 
-```bash
-bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
-bench --site your-site install-app presence   # copies Ghost's settings
-bench --site your-site uninstall-app ghost
-bench remove-app ghost
-bench restart
-```
+1. Install Presence next to Ghost. It copies Ghost's settings.
 
-Installing Presence copies Ghost's settings into Presence Settings while Ghost is still installed. It reads both Ghost 16.x and Ghost 0.x settings and never changes Ghost's own data. Ghost 0.x could hide "everyone on these DocTypes plus these users everywhere" at once; Presence rules intersect, so in that case only the DocType rule is carried over and the install prints a note. Check Presence Settings before you uninstall Ghost.
+	```bash
+	bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
+	bench --site your-site install-app presence
+	```
 
-Remove Ghost from the bench before you restart, because both apps take over the same realtime events. To copy Ghost's settings again later, while Ghost is still installed, run `bench --site your-site execute presence.install.import_from_ghost --kwargs "{'force': True}"`.
+2. Open Presence Settings and check that every rule is there.
+3. Uninstall Ghost, remove it from the bench, and only then restart, because both apps take over the same realtime events. If several sites of the bench use Ghost, move all of them before the restart.
+
+	```bash
+	bench --site your-site uninstall-app ghost
+	bench remove-app ghost
+	bench restart
+	```
+
+Presence reads both Ghost 16.x and Ghost 0.x settings and never changes Ghost's own data. Ghost 0.x could hide "everyone on these DocTypes plus these users everywhere" at once. Presence rules intersect, so in that case only the DocType rule is carried over and the install prints a note.
+
+To copy Ghost's settings again later, while Ghost is still installed, run `bench --site your-site execute presence.install.import_from_ghost --kwargs "{'force': True}"`. That replaces every rule in Presence Settings.
 
 ## Tests
 
-Presence is meant to be relied on, so it is tested hard:
+These tests run for every change:
 
-- **Every combination of settings**: 2 × 2 × 2 × 3 × 3 × 3 × 2 settings for 2 features, 2 users, 2 DocTypes and 5 moments, 11,520 checks against a hand-written truth table.
-- **Time windows**: boundaries, overnight windows, weekdays, whole-day windows, open-ended ranges and per-user windows.
+- **Every combination of settings**: 288 of them, each for 2 features, 2 users, 2 DocTypes and 5 moments. That makes 11,520 checks against a hand-written truth table. The 288 are 3 switches (2 × 2 × 2), 4 choices of users (3, plus Selected Users with Own Time Window), 3 choices of DocTypes and 3 schedules.
+- **Time windows**: boundaries, overnight windows, weekdays, whole-day windows, open-ended ranges, and Own Time Window.
 - **Every route for View History**: Desk's form load, the deferred insert, `/api/resource`, `frappe.client.get_list`, `frappe.client.get_count` and the realtime list update.
-- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 17 scenarios on both the Node and the Python realtime servers, and checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name, or an update that only a hidden user can explain.
+- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients and goes through 20 cases, on the Node and on the Python realtime server. One of them checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name, or an update that only a hidden user can explain.
 - **Realtime handlers on their own**: `presence/tests/*.test.js` and `presence/tests/test_realtime_handlers.py` check the Node and the Python handlers case by case, without a running server.
+- **Frappe's own handlers**: `presence/tests/test_frappe_handlers.py` fails when Frappe changes the realtime handlers that Presence stands in for, so that the change can be carried over.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
+
+Run the tests on a test site, not on one that people use: they make users, roles, DocTypes and documents. The Python tests put the site's Presence Settings back when they are done, and leave a site with data of the Ghost app alone. The end-to-end run leaves Presence switched off.
 
 ```bash
 bench --site test_site set-config allow_tests true
