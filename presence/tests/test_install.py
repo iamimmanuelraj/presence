@@ -7,6 +7,7 @@ Ghost's tables are made here by hand, in the two layouts Ghost has used, so the
 tests don't need Ghost installed."""
 
 from datetime import time
+from pathlib import Path
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -233,3 +234,12 @@ class TestImportFromGhost(IntegrationTestCase):
 		self.assertEqual(self.settings().hide_live_viewers, 0)
 		self.assertTrue(import_from_ghost(force=True))
 		self.assertEqual(self.settings().hide_live_viewers, 1)
+
+
+class TestHooks(IntegrationTestCase):
+	def test_the_logo_is_only_for_the_apps_screen(self):
+		"""With one such hook next to its own, Frappe puts that logo on the site's login page."""
+		self.assertEqual(frappe.get_hooks("app_logo_url", app_name="presence"), [])
+		(entry,) = frappe.get_hooks("add_to_apps_screen", app_name="presence")
+		logo = entry["logo"].removeprefix("/assets/presence/")
+		self.assertTrue(Path(frappe.get_app_path("presence", "public", logo)).exists())
