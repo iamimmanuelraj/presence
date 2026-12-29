@@ -249,6 +249,15 @@ class TestLiveViewerLists(IntegrationTestCase):
 		self.assertEqual(lists[HIDDEN], [HIDDEN, VISIBLE, AUDITOR])
 		self.assertEqual(lists[AUDITOR], [HIDDEN, VISIBLE, AUDITOR])
 
+	def test_only_users_of_the_site_are_shown(self):
+		old = make_user("presence-before-rename@example.com")
+		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": old}])
+		new = frappe.rename_doc("User", old, "presence-after-rename@example.com")
+		viewers = [old, new, VISIBLE, "Administrator"]
+		lists = v.visible_viewers(TRACKED_DOCTYPE, viewers, viewers)
+		self.assertEqual(lists[VISIBLE], [VISIBLE, "Administrator"])
+		self.assertEqual(lists[new], [new, VISIBLE, "Administrator"])
+
 	def test_everyone_hidden(self):
 		set_settings(enabled=1, hide_live_viewers=1)
 		lists = self.lists()
