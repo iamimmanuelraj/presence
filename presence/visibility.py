@@ -167,7 +167,7 @@ def _seconds_to_next_change(settings, doctype: str | None, moment: datetime) -> 
 		days = (moment.date(), moment.date() + timedelta(days=1))
 		changes.extend(datetime.combine(day, at) for day in days for at in times)
 	if settings.schedule == SCHEDULE_RANGE:
-		changes.extend(get_datetime(at) for at in (settings.from_datetime, settings.to_datetime) if at)
+		changes.extend(to_system_time(at) for at in (settings.from_datetime, settings.to_datetime) if at)
 
 	if not changes:
 		return None
@@ -222,8 +222,8 @@ def _in_schedule(settings, moment: datetime) -> bool:
 	if schedule == SCHEDULE_DAILY:
 		return _in_daily_window(moment, settings.from_time, settings.to_time, _weekdays(settings))
 	if schedule == SCHEDULE_RANGE:
-		start = get_datetime(settings.from_datetime) if settings.from_datetime else None
-		end = get_datetime(settings.to_datetime) if settings.to_datetime else None
+		start = to_system_time(settings.from_datetime)
+		end = to_system_time(settings.to_datetime)
 		if start and moment < start:
 			return False
 		if end and moment >= end:
@@ -253,6 +253,16 @@ def _in_daily_window(moment: datetime, start, end, weekdays: set[int]) -> bool:
 		return today in weekdays and start <= clock < end
 	# Past midnight.
 	return (today in weekdays and clock >= start) or (yesterday in weekdays and clock < end)
+
+
+def to_system_time(value) -> datetime | None:
+	"""A date and time in the system time zone, without its zone, as Frappe keeps them.
+
+	Clients of the API can send one with a zone, such as "2026-01-01T09:00:00Z"."""
+	moment = get_datetime(value) if value else None
+	if moment and moment.tzinfo:
+		moment = moment.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+	return moment
 
 
 def _to_time(value) -> time | None:

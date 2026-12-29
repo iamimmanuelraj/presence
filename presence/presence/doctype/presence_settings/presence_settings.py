@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, get_datetime
+from frappe.utils import cint
 
 from presence import visibility
 
@@ -53,6 +53,8 @@ class PresenceSettings(Document):
 		self.user_scope = self.user_scope or visibility.USERS_EVERYONE
 		self.doctype_scope = self.doctype_scope or visibility.DOCTYPES_ALL
 		self.schedule = self.schedule or visibility.SCHEDULE_ALWAYS
+		self.from_datetime = visibility.to_system_time(self.from_datetime)
+		self.to_datetime = visibility.to_system_time(self.to_datetime)
 		if not cint(self.enabled):
 			# The form hides every section now, so an unfinished one must not refuse the save.
 			return
@@ -108,11 +110,7 @@ class PresenceSettings(Document):
 		elif self.schedule == visibility.SCHEDULE_RANGE:
 			if not (self.from_datetime or self.to_datetime):
 				frappe.throw(_("Set a From or a To date and time."), title=_("When to Hide"))
-			if (
-				self.from_datetime
-				and self.to_datetime
-				and get_datetime(self.to_datetime) <= get_datetime(self.from_datetime)
-			):
+			if self.from_datetime and self.to_datetime and self.to_datetime <= self.from_datetime:
 				frappe.throw(_("To must be after From."), title=_("When to Hide"))
 
 	def validate_weekdays(self):
