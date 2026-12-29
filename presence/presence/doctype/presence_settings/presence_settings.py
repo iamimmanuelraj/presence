@@ -49,6 +49,25 @@ class PresenceSettings(Document):
 		wednesday: DF.Check
 	# end: auto-generated types
 
+	def load_from_db(self):
+		super().load_from_db()
+		self.drop_deleted_doctypes()
+		return self
+
+	def drop_deleted_doctypes(self):
+		"""Leave out DocTypes that are gone. Frappe keeps the row of a deleted DocType, and
+		then refuses every save that has it."""
+		listed = [row.document_type for row in self.doctypes]
+		if listed:
+			existing = set(frappe.get_all("DocType", filters={"name": ("in", listed)}, pluck="name"))
+			self.keep_rows("doctypes", [row for row in self.doctypes if row.document_type in existing])
+
+	def keep_rows(self, table, rows):
+		if len(rows) < len(self.get(table)):
+			self.set(table, rows)
+			for idx, row in enumerate(rows, 1):
+				row.idx = idx
+
 	def validate(self):
 		self.user_scope = self.user_scope or visibility.USERS_EVERYONE
 		self.doctype_scope = self.doctype_scope or visibility.DOCTYPES_ALL

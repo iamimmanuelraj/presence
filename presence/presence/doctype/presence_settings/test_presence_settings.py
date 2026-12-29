@@ -9,7 +9,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
 
 from presence import visibility as v
-from presence.tests.utils import make_role, make_user, set_settings
+from presence.tests.utils import make_doctype, make_role, make_user, set_settings
 
 USER = "presence-settings@example.com"
 
@@ -65,6 +65,17 @@ class TestPresenceSettings(IntegrationTestCase):
 	def test_selected_doctypes_needs_a_doctype(self):
 		self.assertRejected(doctype_scope=v.DOCTYPES_SELECTED)
 		self.assertRejected(doctype_scope=v.DOCTYPES_EXCEPT)
+
+	def test_a_deleted_doctype_does_not_block_a_save(self):
+		gone = make_doctype("Presence Test Deleted")
+		doctypes = [{"document_type": gone}, {"document_type": "Note"}]
+		set_settings(enabled=1, doctype_scope=v.DOCTYPES_SELECTED, doctypes=doctypes)
+		frappe.db.delete("DocType", {"name": gone})  # what is left of it when its app is uninstalled
+		doc = frappe.get_doc("Presence Settings")
+		doc.hide_live_viewers = 1
+		doc.save()
+		self.assertEqual([(row.idx, row.document_type) for row in doc.doctypes], [(1, "Note")])
+		self.assertEqual(frappe.db.count("Presence DocType"), 1)
 
 	def test_row_windows_only_with_selected_users(self):
 		row = {"user": USER, "own_window": 1, "from_time": "09:00:00", "to_time": "10:00:00"}
