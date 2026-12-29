@@ -44,7 +44,7 @@ Daily windows use the system time zone from System Settings. The form shows the 
 
 ## Installation
 
-Presence needs Frappe v16. It works with both of Frappe's realtime servers (Node, the default, and Python), and is tested on MariaDB and SQLite sites.
+Presence needs Frappe v16. It works with both of Frappe's realtime servers (Node, the default, and Python), and is tested on MariaDB, which CI uses, and on SQLite.
 
 ```bash
 cd ~/frappe-bench
@@ -124,10 +124,10 @@ To copy Ghost's settings again later, while Ghost is still installed, run `bench
 
 Presence is meant to be relied on, so it is tested hard:
 
-- **Every combination of settings**: 2 × 2 × 2 × 3 × 3 × 3 × 2 settings for 2 features, 2 users, 2 DocTypes and 5 moments, 11,520 checks against a hand-written truth table.
+- **Every combination of settings**: 288 of them, each for 2 features, 2 users, 2 DocTypes and 5 moments. That makes 11,520 checks against a hand-written truth table. The 288 are 3 switches (2 × 2 × 2), 4 choices of users (3, plus Selected Users with an own window), 3 choices of DocTypes and 3 schedules.
 - **Time windows**: boundaries, overnight windows, weekdays, whole-day windows, open-ended ranges and per-user windows.
 - **Every route for View History**: Desk's form load, the deferred insert, `/api/resource`, `frappe.client.get_list`, `frappe.client.get_count` and the realtime list update.
-- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 17 scenarios on both the Node and the Python realtime servers, and checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name, or an update that only a hidden user can explain.
+- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 20 cases on both the Node and the Python realtime servers. One of them checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name, or an update that only a hidden user can explain.
 - **Realtime handlers on their own**: `presence/tests/*.test.js` and `presence/tests/test_realtime_handlers.py` check the Node and the Python handlers case by case, without a running server.
 - **Frappe's own handlers**: `presence/tests/test_frappe_handlers.py` fails when Frappe changes the realtime handlers that Presence stands in for, so that the change can be carried over.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
