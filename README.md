@@ -118,11 +118,13 @@ Presence is meant to be relied on, so it is tested hard:
 - **Time windows**: boundaries, overnight windows, weekdays, whole-day windows, open-ended ranges and per-user windows.
 - **Every route for View History**: Desk's form load, the deferred insert, `/api/resource`, `frappe.client.get_list`, `frappe.client.get_count` and the realtime list update.
 - **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 17 scenarios on both the Node and the Python realtime servers, and checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name.
+- **Realtime handlers on their own**: `presence/tests/realtime_handlers.test.js` and `presence/tests/test_realtime_handlers.py` check the Node and the Python handlers case by case, without a running server.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
 
 ```bash
 bench --site test_site set-config allow_tests true
 bench --site test_site run-tests --app presence
+node --test apps/presence/presence/tests/realtime_handlers.test.js
 
 # with the bench running (bench start), on a test site:
 node apps/presence/presence/tests/realtime_e2e.js --site test_site \

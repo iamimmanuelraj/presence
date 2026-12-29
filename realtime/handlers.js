@@ -18,7 +18,10 @@
 const VIEWER_LISTS = "/api/method/presence.api.realtime.viewer_lists";
 const TAKEN_OVER = ["doc_open", "doc_close"];
 
-const open_doc_room = (doctype, docname) => "open_doc:" + doctype + "/" + docname;
+// Presence keeps the viewers of each document in a room of its own. The key holds the DocType
+// and the name as two separate values.
+const viewers_room = (doctype, docname) =>
+	"presence_viewers:" + JSON.stringify([String(doctype), String(docname)]);
 
 function presence_handlers(socket) {
 	for (const event of TAKEN_OVER) socket.removeAllListeners(event);
@@ -28,7 +31,7 @@ function presence_handlers(socket) {
 	socket.presence_open_documents = [];
 
 	socket.on("doc_open", (doctype, docname) => {
-		const room = open_doc_room(doctype, docname);
+		const room = viewers_room(doctype, docname);
 		const join = socket.rooms.has(room)
 			? Promise.resolve()
 			: socket.has_permission(doctype, docname).then(() => socket.join(room));
@@ -42,7 +45,7 @@ function presence_handlers(socket) {
 	});
 
 	socket.on("doc_close", (doctype, docname) => {
-		socket.leave(open_doc_room(doctype, docname));
+		socket.leave(viewers_room(doctype, docname));
 		socket.presence_open_documents = socket.presence_open_documents.filter(
 			([dt, dn]) => !(dt === doctype && dn === docname)
 		);
@@ -59,7 +62,7 @@ function presence_handlers(socket) {
 async function notify_doc_viewers(socket, doctype, docname) {
 	if (!(doctype && docname)) return;
 
-	const room = open_doc_room(doctype, docname);
+	const room = viewers_room(doctype, docname);
 	const user_by_sid = new Map();
 	for (const sid of socket.nsp.adapter.rooms.get(room) || []) {
 		const peer = socket.nsp.sockets.get(sid);
@@ -92,3 +95,4 @@ async function notify_doc_viewers(socket, doctype, docname) {
 }
 
 module.exports = presence_handlers;
+module.exports.viewers_room = viewers_room;
