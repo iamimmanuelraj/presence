@@ -9,6 +9,7 @@ same things on the Node twin, and realtime_e2e.js runs the real servers."""
 import asyncio
 import json
 import threading
+import time
 from functools import partial
 from unittest.mock import Mock, patch
 
@@ -62,6 +63,7 @@ class Socket:
 class TestRealtimeHandlers(UnitTestCase):
 	def setUp(self):
 		handlers.open_documents.clear()
+		handlers.opening.clear()
 		self.enterContext(patch.object(handlers, "_live_viewers", live_viewers))
 
 	def test_viewers_see_each_other_without_hidden_users(self):
@@ -157,6 +159,52 @@ class TestRealtimeHandlers(UnitTestCase):
 			return alice.sent, bob.sent
 
 		self.assertEqual(asyncio.run(visit(True)), asyncio.run(visit(False)))
+
+	def test_the_last_list_matches_who_is_there(self):
+		"""However long the answers take."""
+		alice, bob, carol = (Socket(user) for user in (ALICE, BOB, "carol@example.com"))
+		delays = iter((0.15, 0.05, 0.01, 0.01))
+
+		def slow(*args):
+			time.sleep(next(delays))
+			return live_viewers(*args)
+
+		async def run():
+			for socket in (alice, bob):
+				await handlers.doc_open(socket, "ToDo", "T-1")
+			with patch.object(handlers, "_live_viewers", slow):
+				opened = asyncio.create_task(handlers.doc_open(carol, "ToDo", "T-1"))
+				await asyncio.sleep(0.01)
+				await asyncio.gather(
+					handlers.doc_close(bob, "ToDo", "T-1"), handlers.on_disconnect(carol), opened
+				)
+
+		asyncio.run(run())
+		self.assertEqual(alice.viewers[-1], [ALICE])
+
+	def test_a_document_that_is_closed_before_it_is_open_stays_closed(self):
+		alice, bob, carol = (Socket(user) for user in (ALICE, BOB, "carol@example.com"))
+
+		async def run():
+			await handlers.doc_open(alice, "ToDo", "T-1")
+			checked = asyncio.Event()
+
+			async def slow_check(*args):
+				await checked.wait()
+				return True
+
+			bob.has_permission = carol.has_permission = slow_check
+			opened = [asyncio.create_task(handlers.doc_open(s, "ToDo", "T-1")) for s in (bob, carol)]
+			await asyncio.sleep(0)
+			await handlers.doc_close(bob, "ToDo", "T-1")
+			await handlers.on_disconnect(carol)
+			checked.set()
+			await asyncio.gather(*opened)
+
+		asyncio.run(run())
+		self.assertEqual(alice.viewers, [[ALICE]])
+		self.assertEqual((bob.sent, carol.sent), ([], []))
+		self.assertEqual(handlers.opening, {})
 
 	def test_viewers_see_each_other_again_once_the_rules_can_be_read(self):
 		alice, bob = (Socket(user) for user in (ALICE, BOB))

@@ -130,6 +130,46 @@ test("a hidden user makes no difference to what others are sent", async () => {
 	assert.deepEqual(await visit(true), await visit(false));
 });
 
+// Holds back calls to the web server until the test lets them through.
+function hold(t, method) {
+	const original = web_server[method];
+	const held = [];
+	t.mock.method(web_server, method, async (...args) => {
+		await new Promise((resolve) => held.push(resolve));
+		return original(...args);
+	});
+	return held;
+}
+
+test("the last list matches who is there, however long the answers take", async (t) => {
+	const [alice, bob, carol] = [ALICE, BOB, "carol@example.com"].map((u) => new Socket(nsp, u));
+	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+	const held = hold(t, "viewer_lists");
+	await carol.send("doc_open", "ToDo", "T-1");
+	await bob.send("doc_close", "ToDo", "T-1");
+	await carol.send("disconnect");
+	// Latest first, as far as there is a choice.
+	while (held.length) {
+		held.pop()();
+		await settle();
+	}
+	assert.deepEqual(alice.viewers.at(-1), [ALICE]);
+	assert.ok(web.requests <= 4, "events that come together share an update");
+});
+
+test("a document that is closed before it is open stays closed", async (t) => {
+	const [alice, bob, carol] = [ALICE, BOB, "carol@example.com"].map((u) => new Socket(nsp, u));
+	await alice.send("doc_open", "ToDo", "T-1");
+	const held = hold(t, "can_read");
+	for (const socket of [bob, carol]) await socket.send("doc_open", "ToDo", "T-1");
+	await bob.send("doc_close", "ToDo", "T-1");
+	await carol.send("disconnect");
+	for (const resolve of held) resolve();
+	await settle();
+	assert.deepEqual(alice.viewers, [[ALICE]]);
+	assert.deepEqual([bob.sent, carol.sent], [[], []]);
+});
+
 test("viewers see each other again once the web server answers", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const warn = t.mock.method(console, "warn", () => {});

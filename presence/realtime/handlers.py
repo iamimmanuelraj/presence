@@ -56,10 +56,16 @@ class OpenDocument:
 	timer: asyncio.TimerHandle | None = None
 	failures: int = 0
 	looking: asyncio.Task | None = None  # kept, so it isn't collected while it runs
+	updating: bool = False
+	changed: bool = False
 
 
 # The documents that are open now: (namespace, document key) -> document
 open_documents: dict[tuple[str, str], OpenDocument] = {}
+
+# What clients want to open while the web server checks that they may:
+# (client, namespace, document key) -> their latest request
+opening: dict[tuple[str, str, str], Viewer] = {}
 
 
 def document_key(doctype: str, docname: str) -> str:
@@ -103,13 +109,22 @@ with realtime.importing_app(CORE_APP):
 
 		doctype, docname = args
 		key = (socket.namespace, document_key(doctype, docname))
+		viewer = Viewer(socket, doctype, docname)
 		if key not in open_documents or socket.sid not in open_documents[key].viewers:
-			allowed = await socket.has_permission(doctype, str(docname))
-			# The client can be gone by now, and its events can also run after its disconnect.
-			if not allowed or socket.get(LEFT):
+			request = (socket.sid, *key)
+			opening[request] = viewer
+			try:
+				allowed = await socket.has_permission(doctype, str(docname))
+			finally:
+				wanted = opening.get(request) is viewer
+				if wanted:
+					del opening[request]
+			# Not wanted: closed or opened again in the meantime. The client can also be gone by
+			# now, and its events can run after its disconnect.
+			if not wanted or not allowed or socket.get(LEFT):
 				return
 		document = open_documents.setdefault(key, OpenDocument())
-		document.viewers[socket.sid] = Viewer(socket, doctype, docname)
+		document.viewers[socket.sid] = viewer
 		await update_viewers(document)
 
 	@realtime.on("doc_close", allow_guest=True)
@@ -130,6 +145,7 @@ async def on_disconnect(socket: Socket) -> None:
 
 
 async def close(socket: Socket, key: tuple[str, str]) -> None:
+	opening.pop((socket.sid, *key), None)
 	document = open_documents.get(key)
 	# Nothing changes for anyone when this client did not have the document open.
 	if not document or not document.viewers.pop(socket.sid, None):
@@ -167,13 +183,28 @@ def look_again(document: OpenDocument, seconds: float | None) -> None:
 
 
 async def update_viewers(document: OpenDocument) -> None:
+	"""Run one update of a document at a time.
+
+	What changes meanwhile is picked up by one more, so the last thing everyone is
+	sent always matches who is there."""
+	document.changed = True
+	if document.updating:
+		return
+	document.updating = True
+	try:
+		while document.changed and document.viewers:
+			document.changed = False
+			await send_viewers(document)
+	finally:
+		document.updating = False
+
+
+async def send_viewers(document: OpenDocument) -> None:
 	"""Tell the viewers of a document who else is viewing it.
 
 	A client that opens a document always gets one answer. After that it is only told
 	when its own list changes, whoever comes or goes."""
 	asked = list(document.viewers.values())
-	if not asked:
-		return
 	first = asked[0]
 	users = list(dict.fromkeys(viewer.socket.user for viewer in asked))
 	try:
