@@ -98,19 +98,27 @@ Apart from that realtime takeover, Presence uses only Frappe's documented extens
 
 ## Moving from Ghost
 
-Presence was called Ghost until it was renamed. Frappe can't rename an installed app, so a site moves over in three steps:
+Presence was called Ghost until it was renamed. Frappe can't rename an installed app, so a site moves over in three steps.
 
-```bash
-bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
-bench --site your-site install-app presence   # copies Ghost's settings
-bench --site your-site uninstall-app ghost
-bench remove-app ghost
-bench restart
-```
+1. Install Presence next to Ghost. It copies Ghost's settings.
 
-Installing Presence copies Ghost's settings into Presence Settings while Ghost is still installed. It reads both Ghost 16.x and Ghost 0.x settings and never changes Ghost's own data. Ghost 0.x could hide "everyone on these DocTypes plus these users everywhere" at once; Presence rules intersect, so in that case only the DocType rule is carried over and the install prints a note. Check Presence Settings before you uninstall Ghost.
+	```bash
+	bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
+	bench --site your-site install-app presence
+	```
 
-Remove Ghost from the bench before you restart, because both apps take over the same realtime events. To copy Ghost's settings again later, while Ghost is still installed, run `bench --site your-site execute presence.install.import_from_ghost --kwargs "{'force': True}"`. That replaces every rule in Presence Settings.
+2. Open Presence Settings and check that every rule is there.
+3. Uninstall Ghost, remove it from the bench, and only then restart, because both apps take over the same realtime events. If several sites of the bench use Ghost, move all of them before the restart.
+
+	```bash
+	bench --site your-site uninstall-app ghost
+	bench remove-app ghost
+	bench restart
+	```
+
+Presence reads both Ghost 16.x and Ghost 0.x settings and never changes Ghost's own data. Ghost 0.x could hide "everyone on these DocTypes plus these users everywhere" at once. Presence rules intersect, so in that case only the DocType rule is carried over and the install prints a note.
+
+To copy Ghost's settings again later, while Ghost is still installed, run `bench --site your-site execute presence.install.import_from_ghost --kwargs "{'force': True}"`. That replaces every rule in Presence Settings.
 
 ## Tests
 
