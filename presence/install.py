@@ -25,7 +25,7 @@ Two Ghost layouts are understood:
 Rows that point at a user, DocType or role that no longer exists are dropped."""
 
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import cint
 
 GHOST_SETTINGS = "Ghost Settings"
 SETTINGS = "Presence Settings"
@@ -73,6 +73,7 @@ def import_from_ghost(force: bool = False) -> bool:
 		copied = copy_v0(settings, ghost)
 
 	if copied:
+		settings.drop_merged_rows()
 		settings.flags.ignore_mandatory = True
 		settings.save(ignore_permissions=True)
 		print("Presence: copied Ghost's settings. Review Presence Settings, then uninstall Ghost.")
@@ -107,7 +108,28 @@ def copy_current(settings, ghost: dict) -> bool:
 					table_field,
 					{f: typed(row_meta.get_field(f).fieldtype, row.get(f)) for f in row},
 				)
+	drop_empty_lists(settings)
 	return True
+
+
+def drop_empty_lists(settings) -> None:
+	"""Settle a rule whose whole list is gone, because Presence Settings refuses an empty list.
+
+	"All except" nothing is all of them. "Selected" with nothing selected hides nobody, so
+	Presence is left switched off."""
+	for scope, table, everything, selected in (
+		("user_scope", "users", "Everyone", "Selected Users"),
+		("doctype_scope", "doctypes", "All DocTypes", "Selected DocTypes"),
+	):
+		if settings.get(table) or settings.get(scope) == everything:
+			continue
+		if settings.get(scope) == selected and cint(settings.enabled):
+			settings.enabled = 0
+			print(
+				f"Presence: nothing in Ghost's list for {selected} exists any more, so Presence is "
+				"switched off. Review Presence Settings."
+			)
+		settings.set(scope, everything)
 
 
 def copy_v0(settings, ghost: dict) -> bool:
@@ -120,10 +142,15 @@ def copy_v0(settings, ghost: dict) -> bool:
 		for doctype, field, link in OLD_TABLES
 	)
 
-	if cint(ghost.get("hide_document_viewers_globally")):
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
-	elif doctypes:
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
+	hide_everyone = cint(ghost.get("hide_document_viewers_globally"))
+	if not (hide_everyone or doctypes or users):
+		return False
+
+	reset(settings)
+	settings.update({"enabled": 1, "hide_live_viewers": 1})
+	if hide_everyone:
+		return True
+	if doctypes:
 		settings.doctype_scope = (
 			"All DocTypes Except Selected"
 			if cint(ghost.get("invert_doctype_list_selection"))
@@ -135,29 +162,31 @@ def copy_v0(settings, ghost: dict) -> bool:
 				"Presence: Ghost 0.x hid everyone on some DocTypes and some users everywhere. "
 				"Only the DocType rule was carried over; review Presence Settings."
 			)
-	elif users:
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
+	else:
 		settings.user_scope = (
 			"Everyone Except Selected Users"
 			if cint(ghost.get("invert_users_list_selection"))
 			else "Selected Users"
 		)
 		settings.set("users", [{"user": name} for name in users])
-	else:
-		return False
 	return True
 
 
+def reset(settings) -> None:
+	"""Put every rule back to its default, so that none is left to combine with Ghost's."""
+	for df in settings.meta.fields:
+		if df.fieldtype in frappe.model.table_fields:
+			settings.set(df.fieldname, [])
+		elif df.fieldtype not in frappe.model.no_value_fields:
+			settings.set(df.fieldname, df.default)
+
+
 def typed(fieldtype: str, value):
-	"""Ghost's values come back as stored text. Numbers and checks get their type;
-	other values, such as times, stay as text, which every database accepts."""
+	"""Ghost's values come back as stored text. A check becomes a number; other values,
+	such as times, stay as text, which every database accepts."""
 	if value in (None, ""):
 		return None
-	if fieldtype in ("Check", "Int"):
-		return cint(value)
-	if fieldtype in ("Float", "Currency", "Percent"):
-		return flt(value)
-	return value
+	return cint(value) if fieldtype == "Check" else value
 
 
 def ghost_rows(doctype: str, parentfield: str, fields: tuple[str, ...]) -> list[dict]:
@@ -185,4 +214,4 @@ def old_rows(doctype: str, field: str) -> list[str]:
 		.orderby(table.idx)
 		.run(pluck=True)
 	)
-	return [r for r in rows if r]
+	return list(dict.fromkeys(r for r in rows if r))

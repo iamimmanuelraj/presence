@@ -46,18 +46,25 @@ const new_namespace = () => ({ name: "/test_site" });
 
 // A socket as Frappe hands it to an app.
 class Socket {
-	constructor(nsp, user) {
+	constructor(nsp, user, set_up_others = () => {}) {
 		this.nsp = nsp;
 		this.signed_in_as = user;
 		this.sent = [];
 		this.events = new EventEmitter();
+		// Frappe adds its listeners first, then every app in the order it was installed.
+		const frappe_listener = () => this.sent.push(["doc_viewers", { users: ["from Frappe"] }]);
+		for (const event of ["doc_open", "doc_close"]) this.on(event, frappe_listener);
+		set_up_others(this);
 		presence_handlers(this);
 	}
 	on(event, listener) {
 		this.events.on(event, listener);
 	}
-	removeAllListeners(event) {
-		this.events.removeAllListeners(event);
+	listeners(event) {
+		return this.events.listeners(event);
+	}
+	removeListener(event, listener) {
+		this.events.removeListener(event, listener);
 	}
 	emit(event, data) {
 		this.sent.push([event, data]);
@@ -266,6 +273,25 @@ test("closing a document that was not open does nothing", async () => {
 	await carol.send("doc_close", "ToDo", "T-1");
 	assert.equal(web.requests, requests);
 	assert.equal(alice.sent.length, sent);
+});
+
+test("only Frappe's listeners are replaced, not those of other apps", async () => {
+	const heard = [];
+	const alice = new Socket(nsp, ALICE, (socket) => {
+		for (const app of ["first", "second"]) {
+			socket.on("doc_open", (...document) => heard.push([app, ...document]));
+			socket.on("doc_close", () => heard.push([app]));
+		}
+	});
+	await alice.send("doc_open", "ToDo", "T-1");
+	await alice.send("doc_close", "ToDo", "T-1");
+	assert.deepEqual(alice.viewers, [[ALICE]]);
+	assert.deepEqual(heard, [
+		["first", "ToDo", "T-1"],
+		["second", "ToDo", "T-1"],
+		["first"],
+		["second"],
+	]);
 });
 
 test("events that don't name a document are ignored", async () => {
