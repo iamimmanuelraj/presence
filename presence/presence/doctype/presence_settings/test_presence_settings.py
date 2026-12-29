@@ -19,7 +19,7 @@ class TestPresenceSettings(IntegrationTestCase):
 
 	def assertRejected(self, **values):
 		with self.assertRaises(frappe.ValidationError):
-			set_settings(**values)
+			set_settings(**{"enabled": 1, **values})
 
 	def test_defaults_hide_nothing(self):
 		set_settings()
@@ -27,8 +27,24 @@ class TestPresenceSettings(IntegrationTestCase):
 		self.assertFalse(v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, "Note", settings=settings))
 
 	def test_selected_users_needs_a_user(self):
-		self.assertRejected(enabled=1, user_scope=v.USERS_SELECTED)
-		self.assertRejected(enabled=1, user_scope=v.USERS_EXCEPT)
+		self.assertRejected(user_scope=v.USERS_SELECTED)
+		self.assertRejected(user_scope=v.USERS_EXCEPT)
+
+	def test_presence_can_always_be_switched_off(self):
+		"""The form hides the sections then, so what is missing in them can't be filled in."""
+		unfinished = (
+			{"user_scope": v.USERS_SELECTED},
+			{"user_scope": v.USERS_SELECTED, "users": [{"user": None}]},
+			{"user_scope": v.USERS_SELECTED, "users": [{"user": USER, "own_window": 1}]},
+			{"doctype_scope": v.DOCTYPES_EXCEPT},
+			{"schedule": v.SCHEDULE_DAILY},
+			{"schedule": v.SCHEDULE_RANGE},
+		)
+		for values in unfinished:
+			with self.subTest(values):
+				self.assertRejected(**values)
+				set_settings(enabled=0, **values)
+				self.assertRejected(**values)
 
 	def test_duplicate_rows_are_rejected(self):
 		self.assertRejected(user_scope=v.USERS_SELECTED, users=[{"user": USER}, {"user": USER}])
@@ -45,12 +61,13 @@ class TestPresenceSettings(IntegrationTestCase):
 	def test_row_windows_only_with_selected_users(self):
 		row = {"user": USER, "own_window": 1, "from_time": "09:00:00", "to_time": "10:00:00"}
 		self.assertRejected(user_scope=v.USERS_EXCEPT, users=[row])
-		set_settings(user_scope=v.USERS_SELECTED, users=[row])
+		set_settings(enabled=1, user_scope=v.USERS_SELECTED, users=[row])
 
 	def test_row_window_needs_both_times(self):
 		# Checked on the controller directly: on save Frappe v15 fills an empty Time field
 		# in a new row with the current time, so the gap can only come from an import.
 		doc = frappe.get_doc("Presence Settings")
+		doc.enabled = 1
 		doc.user_scope = v.USERS_SELECTED
 		doc.set("users", [])
 		doc.append("users", {"user": USER, "own_window": 1, "from_time": "09:00:00"})
@@ -76,14 +93,14 @@ class TestPresenceSettings(IntegrationTestCase):
 			to_time="17:00:00",
 			**dict.fromkeys(v.WEEKDAY_FIELDS, 0),
 		)
-		set_settings(schedule=v.SCHEDULE_DAILY, from_time="09:00:00", to_time="17:00:00")
+		set_settings(enabled=1, schedule=v.SCHEDULE_DAILY, from_time="09:00:00", to_time="17:00:00")
 
 	def test_range_needs_an_end_after_its_start(self):
 		self.assertRejected(schedule=v.SCHEDULE_RANGE)
 		self.assertRejected(
 			schedule=v.SCHEDULE_RANGE, from_datetime="2026-02-01 00:00:00", to_datetime="2026-01-01 00:00:00"
 		)
-		set_settings(schedule=v.SCHEDULE_RANGE, from_datetime="2026-01-01 00:00:00")
+		set_settings(enabled=1, schedule=v.SCHEDULE_RANGE, from_datetime="2026-01-01 00:00:00")
 
 	def test_only_system_manager_can_change_settings(self):
 		frappe.set_user(USER)
