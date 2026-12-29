@@ -9,7 +9,6 @@ presence/realtime/handlers.py), so both servers share one set of rules."""
 import hmac
 
 import frappe
-from frappe import _
 
 from presence import visibility
 
@@ -34,8 +33,8 @@ def get_shared_secret() -> str:
 
 # Open to a request without a session, because the lists are for everyone on the document and
 # must not depend on the session of whoever left it. The shared secret is the guard.
-@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])  # nosemgrep
-def viewer_lists(doctype: str, users: str | list) -> dict:
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
+def viewer_lists(doctype: str, users: list[str]) -> dict:
 	"""The viewers of a ``doctype`` document that each viewer may see, and how long that holds.
 
 	Only the realtime server may call this. It proves itself with the shared
@@ -43,9 +42,5 @@ def viewer_lists(doctype: str, users: str | list) -> dict:
 	provided = frappe.get_request_header(SECRET_HEADER) or ""
 	if not provided or not hmac.compare_digest(get_shared_secret().encode(), provided.encode()):
 		raise frappe.PermissionError
-
-	users = frappe.parse_json(users) if isinstance(users, str) else users
-	if not isinstance(users, list) or not all(isinstance(u, str) for u in users):
-		frappe.throw(_("users must be a list of user names"), frappe.ValidationError)
 
 	return visibility.live_viewers(doctype, users)

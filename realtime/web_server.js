@@ -64,11 +64,12 @@ async function read_secret() {
 
 const shared_secret = () => within(TIMEOUT, read_secret(), "Redis did not answer");
 
-async function call(site, method, args, headers) {
+async function call(site, method, options) {
 	const base = web_server_url(node_utils().get_conf());
 	try {
-		return await fetch(`${base}/api/method/${method}?${new URLSearchParams(args)}`, {
-			headers: { ...headers, "X-Frappe-Site-Name": site },
+		return await fetch(`${base}/api/method/${method}`, {
+			...options,
+			headers: { ...options.headers, "X-Frappe-Site-Name": site },
 			signal: AbortSignal.timeout(TIMEOUT),
 		});
 	} catch (err) {
@@ -91,13 +92,14 @@ const session_of = (socket) =>
 
 // The user this client is signed in as.
 async function user_of(socket) {
-	const res = await call(site_of(socket), "frappe.auth.get_logged_user", {}, session_of(socket));
+	const headers = session_of(socket);
+	const res = await call(site_of(socket), "frappe.auth.get_logged_user", { headers });
 	return [401, 403].includes(res.status) ? "Guest" : message_of(res);
 }
 
 async function can_read(socket, doctype, name) {
-	const method = "frappe.realtime.has_permission";
-	const res = await call(site_of(socket), method, { doctype, name }, session_of(socket));
+	const method = `frappe.realtime.has_permission?${new URLSearchParams({ doctype, name })}`;
+	const res = await call(site_of(socket), method, { headers: session_of(socket) });
 	// 404: there is no such document.
 	return ![401, 403, 404].includes(res.status) && Boolean(await message_of(res));
 }
@@ -108,12 +110,15 @@ async function can_read(socket, doctype, name) {
 // Signed with the secret alone. The lists are for everyone on the document, so they must not
 // depend on the session of the client that happened to open or leave it.
 async function viewer_lists(site, doctype, users) {
-	const res = await call(
-		site,
-		"presence.api.realtime.viewer_lists",
-		{ doctype, users: JSON.stringify(users) },
-		{ "X-Presence-Secret": await shared_secret() }
-	);
+	// In the body, because the names of many viewers don't fit in an address.
+	const res = await call(site, "presence.api.realtime.viewer_lists", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			"X-Presence-Secret": await shared_secret(),
+		},
+		body: JSON.stringify({ doctype, users }),
+	});
 	const answer = await message_of(res);
 	if (!answer?.lists) throw new Error("the web server gave no viewer lists");
 	return answer;
