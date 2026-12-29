@@ -9,6 +9,7 @@ same things on the Node twin, and realtime_e2e.js runs the real servers."""
 import asyncio
 import json
 import threading
+from functools import partial
 from unittest.mock import Mock, patch
 
 from frappe.tests import UnitTestCase
@@ -21,10 +22,11 @@ BOB = "bob@example.com"
 HIDDEN_ON = "Slip"
 
 
-def visible_viewers(site, doctype, users):
-	"""What Presence's rules answer when HIDDEN is hidden on HIDDEN_ON."""
-	hidden = {HIDDEN} if doctype == HIDDEN_ON else set()
-	return {viewer: [u for u in users if u == viewer or u not in hidden] for viewer in users}
+def live_viewers(site, doctype, users, now_hidden=(HIDDEN,), change_in=None):
+	"""What Presence's rules answer while ``now_hidden`` are hidden on HIDDEN_ON."""
+	hidden = set(now_hidden) if doctype == HIDDEN_ON else set()
+	lists = {viewer: [u for u in users if u == viewer or u not in hidden] for viewer in users}
+	return {"lists": lists, "change_in": change_in}
 
 
 class Socket:
@@ -60,7 +62,7 @@ class Socket:
 class TestRealtimeHandlers(UnitTestCase):
 	def setUp(self):
 		handlers.open_documents.clear()
-		self.enterContext(patch.object(handlers, "_visible_viewers", visible_viewers))
+		self.enterContext(patch.object(handlers, "_live_viewers", live_viewers))
 
 	def test_viewers_see_each_other_without_hidden_users(self):
 		alice, bob, hidden = (Socket(user) for user in (ALICE, BOB, HIDDEN))
@@ -106,13 +108,13 @@ class TestRealtimeHandlers(UnitTestCase):
 
 		def together(*args):
 			waiting.wait()
-			return visible_viewers(*args)
+			return live_viewers(*args)
 
 		async def run():
 			for socket in (alice, bob):
 				for document in documents:
 					await handlers.doc_open(socket, *document)
-			with patch.object(handlers, "_visible_viewers", together):
+			with patch.object(handlers, "_live_viewers", together):
 				await handlers.on_disconnect(bob)
 
 		asyncio.run(run())
@@ -158,27 +160,45 @@ class TestRealtimeHandlers(UnitTestCase):
 
 	def test_viewers_see_each_other_again_once_the_rules_can_be_read(self):
 		alice, bob = (Socket(user) for user in (ALICE, BOB))
-		self.enterContext(patch.object(handlers, "RETRY_SECONDS", (0.05, 0.1)))
+		self.enterContext(patch.object(handlers, "RETRY_SECONDS", (0.1, 0.15)))
 		failing = Mock(side_effect=RuntimeError("no database"))
 
 		async def run():
 			for socket in (alice, bob):
 				await handlers.doc_open(socket, "ToDo", "T-1")
 			with (
-				patch.object(handlers, "_visible_viewers", failing),
+				patch.object(handlers, "_live_viewers", failing),
 				self.assertLogs(handlers.logger, "ERROR"),
 			):
 				for _ in range(4):
 					await handlers.doc_open(bob, "ToDo", "T-1")
 				self.assertEqual(alice.viewers[-1], [ALICE])
 				# What happens on the document in the meantime does not put the next try off.
-				await asyncio.sleep(0.08)
+				await asyncio.sleep(0.12)
 				self.assertEqual(failing.call_count, 5)
-			await asyncio.sleep(0.15)
+			await asyncio.sleep(0.2)
 			self.assertEqual(alice.viewers[-1], [ALICE, BOB])
 			self.assertEqual(bob.viewers[-1], [ALICE, BOB])
 			(document,) = handlers.open_documents.values()
-			self.assertEqual((document.retry, document.failures), (None, 0))
+			self.assertEqual((document.timer, document.failures), (None, 0))
+
+		asyncio.run(run())
+
+	def test_lists_on_screen_follow_a_time_window(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+		before_window = partial(live_viewers, now_hidden=(), change_in=0.1)
+		in_window = partial(live_viewers, now_hidden=(BOB,))
+
+		async def run():
+			with patch.object(handlers, "_live_viewers", before_window):
+				for socket in (alice, bob):
+					await handlers.doc_open(socket, HIDDEN_ON, "S-1")
+			self.assertEqual(alice.viewers[-1], [ALICE, BOB])
+			with patch.object(handlers, "_live_viewers", in_window):
+				await asyncio.sleep(0.2)
+			self.assertEqual(alice.viewers[-1], [ALICE])
+			(document,) = handlers.open_documents.values()
+			self.assertIsNone(document.timer)
 
 		asyncio.run(run())
 
@@ -187,20 +207,21 @@ class TestRealtimeHandlers(UnitTestCase):
 
 		async def run():
 			with (
-				patch.object(handlers, "_visible_viewers", side_effect=RuntimeError("no database")),
+				patch.object(handlers, "_live_viewers", side_effect=RuntimeError("no database")),
 				self.assertLogs(handlers.logger, "ERROR"),
 			):
 				for socket in (alice, bob):
 					await handlers.doc_open(socket, "ToDo", "T-1")
 				(document,) = handlers.open_documents.values()
-				self.assertIsNotNone(document.retry)
-				# They leave while the last answer is still on its way.
+				self.assertIsNotNone(document.timer)
+			# They leave while the last answer is still on its way.
+			with patch.object(handlers, "_live_viewers", partial(live_viewers, change_in=60)):
 				await asyncio.gather(
 					handlers.doc_open(bob, "ToDo", "T-1"),
 					handlers.on_disconnect(alice),
 					handlers.on_disconnect(bob),
 				)
-			self.assertIsNone(document.retry)
+			self.assertIsNone(document.timer)
 			self.assertEqual(handlers.open_documents, {})
 
 		asyncio.run(run())
@@ -254,7 +275,7 @@ class TestRealtimeHandlers(UnitTestCase):
 		async def run():
 			await handlers.doc_open(alice, "ToDo", "100%\nnew")
 			with (
-				patch.object(handlers, "_visible_viewers", side_effect=RuntimeError("no database")),
+				patch.object(handlers, "_live_viewers", side_effect=RuntimeError("no database")),
 				self.assertLogs(handlers.logger, "ERROR") as logs,
 			):
 				await handlers.doc_open(bob, "ToDo", "100%\nnew")

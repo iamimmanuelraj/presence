@@ -36,7 +36,7 @@ def get_shared_secret() -> str:
 # must not depend on the session of whoever left it. The shared secret is the guard.
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])  # nosemgrep
 def viewer_lists(doctype: str, users: str | list) -> dict:
-	"""The viewers of a ``doctype`` document that each viewer may see.
+	"""The viewers of a ``doctype`` document that each viewer may see, and how long that holds.
 
 	Only the realtime server may call this. It proves itself with the shared
 	secret."""
@@ -48,4 +48,4 @@ def viewer_lists(doctype: str, users: str | list) -> dict:
 	if not isinstance(users, list) or not all(isinstance(u, str) for u in users):
 		frappe.throw(_("users must be a list of user names"), frappe.ValidationError)
 
-	return visibility.visible_viewers(doctype, users, users)
+	return visibility.live_viewers(doctype, users)

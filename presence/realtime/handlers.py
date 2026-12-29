@@ -53,9 +53,9 @@ class Viewer:
 @dataclass
 class OpenDocument:
 	viewers: dict[str, Viewer] = field(default_factory=dict)  # client -> viewer
-	retry: asyncio.TimerHandle | None = None
+	timer: asyncio.TimerHandle | None = None
 	failures: int = 0
-	retrying: asyncio.Task | None = None  # kept, so it isn't collected while it runs
+	looking: asyncio.Task | None = None  # kept, so it isn't collected while it runs
 
 
 # The documents that are open now: (namespace, document key) -> document
@@ -137,37 +137,33 @@ async def close(socket: Socket, key: tuple[str, str]) -> None:
 	if document.viewers:
 		await update_viewers(document)
 	else:
-		stop_retrying(document)
+		look_again(document, None)
 		del open_documents[key]
 
 
 # The same as on the Node server.
 RETRY_SECONDS = (2, 5, 15, 60)
 TIMEOUT = 10
+LONGEST_WAIT = 24 * 60 * 60
 
 
-def retry_later(document: OpenDocument) -> None:
-	"""Try again after the viewers of a document could not be worked out, unless that is planned already.
+def look_again(document: OpenDocument, seconds: float | None) -> None:
+	"""Look at a document again without anyone opening or leaving it.
 
-	The wait grows with every try that fails."""
-	if document.retry:
+	That is when a time window starts or ends, or to try again after a failure. The
+	wait grows with every try that fails. None stops the timer."""
+	if document.timer:
+		document.timer.cancel()
+		document.timer = None
+	if seconds is None or not document.viewers:
 		return
 
-	def retry():
-		document.retry = None
-		document.retrying = loop.create_task(update_viewers(document))
+	def look():
+		document.timer = None
+		document.looking = loop.create_task(update_viewers(document))
 
 	loop = asyncio.get_running_loop()
-	seconds = RETRY_SECONDS[min(document.failures, len(RETRY_SECONDS) - 1)]
-	document.failures += 1
-	document.retry = loop.call_later(seconds, retry)
-
-
-def stop_retrying(document: OpenDocument) -> None:
-	if document.retry:
-		document.retry.cancel()
-	document.retry = None
-	document.failures = 0
+	document.timer = loop.call_later(min(max(seconds, 0.1), LONGEST_WAIT), look)
 
 
 async def update_viewers(document: OpenDocument) -> None:
@@ -176,17 +172,23 @@ async def update_viewers(document: OpenDocument) -> None:
 	A client that opens a document always gets one answer. After that it is only told
 	when its own list changes, whoever comes or goes."""
 	asked = list(document.viewers.values())
+	if not asked:
+		return
 	first = asked[0]
 	users = list(dict.fromkeys(viewer.socket.user for viewer in asked))
 	try:
-		rules = asyncio.to_thread(_visible_viewers, first.socket.site, first.doctype, users)
-		lists = await asyncio.wait_for(rules, TIMEOUT)
-		stop_retrying(document)
+		rules = asyncio.to_thread(_live_viewers, first.socket.site, first.doctype, users)
+		answer = await asyncio.wait_for(rules, TIMEOUT)
+		lists = answer["lists"]
+		document.failures = 0
+		look_again(document, answer["change_in"])
 	except Exception:
 		logger.exception("presence: could not work out the viewers of %r %r", first.doctype, first.docname)
 		lists = {}
-		if document.viewers:
-			retry_later(document)
+		retry_planned = document.failures and document.timer
+		if not retry_planned:
+			look_again(document, RETRY_SECONDS[min(document.failures, len(RETRY_SECONDS) - 1)])
+			document.failures += 1
 
 	for viewer in asked:
 		if document.viewers.get(viewer.socket.sid) is not viewer:
@@ -200,9 +202,9 @@ async def update_viewers(document: OpenDocument) -> None:
 		)
 
 
-def _visible_viewers(site: str, doctype: str, users: list[str]) -> dict[str, list[str]]:
+def _live_viewers(site: str, doctype: str, users: list[str]) -> dict:
 	# The rules look at the users they are asked about, not at who is asking.
 	with frappe_context(site, "Guest"):
 		from presence import visibility
 
-		return visibility.visible_viewers(doctype, users, users)
+		return visibility.live_viewers(doctype, users)

@@ -102,7 +102,8 @@ async function can_read(socket, doctype, name) {
 	return ![401, 403, 404].includes(res.status) && Boolean(await message_of(res));
 }
 
-// Which of these users each of them may see.
+// Which of these users each of them may see: { lists, change_in }. "change_in" is the number of
+// seconds until the schedule can change that, or null.
 //
 // Signed with the secret alone. The lists are for everyone on the document, so they must not
 // depend on the session of the client that happened to open or leave it.
@@ -113,9 +114,9 @@ async function viewer_lists(site, doctype, users) {
 		{ doctype, users: JSON.stringify(users) },
 		{ "X-Presence-Secret": await shared_secret() }
 	);
-	const lists = await message_of(res);
-	if (!lists) throw new Error("the web server gave no viewer lists");
-	return lists;
+	const answer = await message_of(res);
+	if (!answer?.lists) throw new Error("the web server gave no viewer lists");
+	return answer;
 }
 
 module.exports = { can_read, site_of, user_of, viewer_lists, web_server_url };

@@ -315,7 +315,8 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 		try:
 			res = self.call(get_shared_secret())
 			self.assertEqual(res.status_code, 200)
-			self.assertEqual(res.json["message"], {HIDDEN: [HIDDEN, VISIBLE], VISIBLE: [VISIBLE]})
+			lists = {HIDDEN: [HIDDEN, VISIBLE], VISIBLE: [VISIBLE]}
+			self.assertEqual(res.json["message"], {"lists": lists, "change_in": None})
 		finally:
 			set_settings()
 			frappe.db.commit()  # nosemgrep

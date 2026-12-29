@@ -74,13 +74,12 @@ after(() => {
 const socket = { nsp: { name: "/erp.example.com" }, sid: "abc" };
 
 test("every call goes there, for the right site", async () => {
-	answer = (req) => [200, req.url.includes("viewer_lists") ? { a: ["a"] } : "a"];
+	const lists = { lists: { a: ["a"] }, change_in: null };
+	answer = (req) => [200, req.url.includes("viewer_lists") ? lists : "a"];
 	calls.length = 0;
 	assert.equal(await web_server.user_of(socket), "a");
 	assert.equal(await web_server.can_read(socket, "ToDo", "T/1"), true);
-	assert.deepEqual(await web_server.viewer_lists("erp.example.com", "ToDo", ["a"]), {
-		a: ["a"],
-	});
+	assert.deepEqual(await web_server.viewer_lists("erp.example.com", "ToDo", ["a"]), lists);
 	assert.deepEqual(
 		calls.map(({ headers }) => headers["x-frappe-site-name"]),
 		Array(3).fill("erp.example.com")

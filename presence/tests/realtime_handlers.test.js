@@ -22,15 +22,15 @@ const ALICE = "alice@example.com";
 const BOB = "bob@example.com";
 const HIDDEN_ON = "Slip";
 
-// What presence.api.realtime.viewer_lists answers when HIDDEN is hidden on HIDDEN_ON.
+let web;
+
+// Who may see whom while web.hidden are hidden on HIDDEN_ON.
 function viewer_lists(doctype, users) {
-	const hidden = (user) => doctype === HIDDEN_ON && user === HIDDEN;
+	const hidden = (user) => doctype === HIDDEN_ON && web.hidden.includes(user);
 	return Object.fromEntries(
 		users.map((viewer) => [viewer, users.filter((u) => u === viewer || !hidden(u))])
 	);
 }
-
-let web;
 
 // The site's web server, as realtime/web_server.js answers for it.
 mock.method(web_server, "user_of", async (socket) => socket.signed_in_as);
@@ -39,7 +39,7 @@ mock.method(web_server, "viewer_lists", async (site, doctype, users) => {
 	assert.equal(site, "test_site");
 	web.requests++;
 	if (web.down) throw new Error("no answer");
-	return viewer_lists(doctype, users);
+	return { lists: viewer_lists(doctype, users), change_in: web.change_in };
 });
 
 const new_namespace = () => ({ name: "/test_site" });
@@ -79,7 +79,7 @@ async function settle() {
 
 let nsp;
 beforeEach(() => {
-	web = { requests: 0, down: false };
+	web = { requests: 0, down: false, hidden: [HIDDEN], change_in: null };
 	nsp = new_namespace();
 });
 
@@ -160,12 +160,38 @@ test("viewers see each other again once the web server answers", async (t) => {
 	assert.equal(web.requests, requests);
 });
 
+test("lists on screen follow a time window as it starts and ends", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const day = 24 * 60 * 60;
+	const wait = async (seconds) => {
+		t.mock.timers.tick(seconds * 1000);
+		await settle();
+	};
+	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
+	Object.assign(web, { hidden: [], change_in: 60 });
+	for (const socket of [alice, bob]) await socket.send("doc_open", HIDDEN_ON, "S-1");
+	assert.deepEqual(alice.viewers.at(-1), [ALICE, BOB]);
+
+	Object.assign(web, { hidden: [BOB], change_in: 40 * day });
+	await wait(60);
+	assert.deepEqual(alice.viewers.at(-1), [ALICE]);
+
+	// Longer than one timer can wait, so it is taken a day at a time.
+	Object.assign(web, { hidden: [], change_in: null });
+	const { requests } = web;
+	await wait(day);
+	assert.deepEqual(alice.viewers.at(-1), [ALICE, BOB]);
+	await wait(3 * day);
+	assert.equal(web.requests, requests + 1);
+});
+
 test("nothing is tried again for a document that everyone has left", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	t.mock.method(console, "warn", () => {});
 	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
 	web.down = true;
 	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+	Object.assign(web, { down: false, change_in: 60 });
 	// Alice leaves while the last answer is still on its way.
 	bob.send("doc_open", "ToDo", "T-1");
 	alice.send("disconnect");

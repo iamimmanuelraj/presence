@@ -173,6 +173,8 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 		[CAROL]: await login(CAROL, TEST_USER_KEY),
 	};
 	const now = site_time(created.creation);
+	const clock_offset = now - Date.now();
+	const site_now = () => new Date(Date.now() + clock_offset);
 
 	const cases = [
 		["everything off", {}, { [ALICE]: EVERYONE, [BOB]: EVERYONE, [CAROL]: EVERYONE }],
@@ -434,6 +436,36 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 		for (const s of Object.values(sockets)) s.close();
 		await sleep(300);
 		report(label, problems);
+	}
+	// A time window starts while the document is open: nobody has to open or close it.
+	{
+		await settings(admin, {
+			enabled: 1,
+			hide_live_viewers: 1,
+			user_scope: "Selected Users",
+			users: [
+				{
+					user: BOB,
+					own_window: 1,
+					from_time: hms(plus(site_now(), 0.08)),
+					to_time: hms(plus(site_now(), 30)),
+				},
+			],
+		});
+		const wire = [];
+		const alice = await connect(sids[ALICE], ALICE, wire);
+		const bob = await connect(sids[BOB], BOB, wire);
+		for (const socket of [alice, bob]) {
+			socket.emit("doc_open", "Note", note);
+			await sleep(400);
+		}
+		await sleep(500);
+		const problems = [];
+		if (!alice.last.includes(BOB)) problems.push("Bob was missing before his window");
+		await sleep(5500);
+		if (alice.last.includes(BOB)) problems.push("Bob was still listed in his window");
+		for (const socket of [alice, bob]) socket.close();
+		report("a time window starts while the document is open", problems);
 	}
 	// Someone who has signed out leaves: the others still see each other.
 	{
