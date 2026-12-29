@@ -328,12 +328,27 @@ class TestMyStatus(IntegrationTestCase):
 		super().setUpClass()
 		setup_fixtures()
 
-	def test_status_for_current_user(self):
-		from presence.api import get_my_status
+	def live_viewers(self, user, **arguments):
+		"""What an app gets when ``user`` asks through the API."""
+		with self.set_user(user):
+			status = frappe.call("presence.api.get_my_status", **arguments)
+		self.assertFalse(status[v.FEATURE_VIEW_HISTORY])
+		return status[v.FEATURE_LIVE_VIEWERS]
 
+	def test_status_for_current_user(self):
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
-		frappe.set_user(HIDDEN)
-		self.assertEqual(get_my_status(), {v.FEATURE_LIVE_VIEWERS: True, v.FEATURE_VIEW_HISTORY: False})
-		frappe.set_user(VISIBLE)
-		self.assertEqual(get_my_status(), {v.FEATURE_LIVE_VIEWERS: False, v.FEATURE_VIEW_HISTORY: False})
-		frappe.set_user("Administrator")
+		self.assertTrue(self.live_viewers(HIDDEN))
+		self.assertFalse(self.live_viewers(VISIBLE))
+
+	def test_status_for_a_doctype(self):
+		for scope, anywhere, listed, other in (
+			(v.DOCTYPES_ALL, True, True, True),
+			(v.DOCTYPES_SELECTED, True, True, False),
+			(v.DOCTYPES_EXCEPT, True, False, True),
+		):
+			with self.subTest(scope):
+				doctypes = [] if scope == v.DOCTYPES_ALL else [{"document_type": "Note"}]
+				set_settings(enabled=1, hide_live_viewers=1, doctype_scope=scope, doctypes=doctypes)
+				self.assertEqual(self.live_viewers(HIDDEN), anywhere)
+				self.assertEqual(self.live_viewers(HIDDEN, doctype="Note"), listed)
+				self.assertEqual(self.live_viewers(HIDDEN, doctype="ToDo"), other)
