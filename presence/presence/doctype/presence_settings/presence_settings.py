@@ -9,6 +9,11 @@ from frappe.utils import cint, get_datetime
 from presence import visibility
 
 
+def is_empty(value) -> bool:
+	"""Whether a field holds nothing. Midnight, which the database returns as 0:00, is a value."""
+	return value in (None, "")
+
+
 class PresenceSettings(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -80,7 +85,7 @@ class PresenceSettings(Document):
 					_("Row {0}: Own Time Window only applies when hiding Selected Users.").format(row.idx),
 					title=_("Who to Hide"),
 				)
-			if not (row.from_time and row.to_time):
+			if is_empty(row.from_time) or is_empty(row.to_time):
 				frappe.throw(
 					_("Row {0}: set both From Time and To Time for its own time window.").format(row.idx),
 					title=_("Who to Hide"),
@@ -97,7 +102,7 @@ class PresenceSettings(Document):
 
 	def validate_schedule(self):
 		if self.schedule == visibility.SCHEDULE_DAILY:
-			if not (self.from_time and self.to_time):
+			if is_empty(self.from_time) or is_empty(self.to_time):
 				frappe.throw(_("Set both From Time and To Time."), title=_("When to Hide"))
 			self.validate_weekdays()
 		elif self.schedule == visibility.SCHEDULE_RANGE:
