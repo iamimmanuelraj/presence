@@ -10,9 +10,26 @@ import hmac
 
 import frappe
 from frappe import _
-from frappe.realtime import get_socketio_secret
 
 from presence import visibility
+
+SECRET_KEY = "presence_realtime_secret"  # the same as in realtime/web_server.js
+SECRET_HEADER = "X-Presence-Secret"
+
+
+def get_shared_secret() -> str:
+	"""The secret that Presence's Node realtime handlers prove themselves with.
+
+	It is kept in the Redis that both servers use."""
+	from frappe.utils.background_jobs import get_redis_connection_without_auth
+
+	redis = get_redis_connection_without_auth()
+	secret = redis.get(SECRET_KEY)
+	if secret is None:
+		# nx: the first writer wins, so the two servers can't end up with two secrets.
+		redis.set(SECRET_KEY, frappe.generate_hash(length=32), nx=True)
+		secret = redis.get(SECRET_KEY)
+	return secret.decode()
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -20,12 +37,10 @@ def viewer_lists(doctype: str, users: str | list) -> dict:
 	"""The viewers of a ``doctype`` document that each viewer may see.
 
 	Only the realtime server may call this, on behalf of a signed-in viewer: it
-	proves itself with the shared socket secret, as it does for
-	frappe.realtime.get_user_info. Without both, the realtime server sends each
-	viewer only themselves."""
-	provided = frappe.get_request_header("X-Frappe-Socket-Secret") or ""
-	trusted = get_socketio_secret()
-	if not provided or not hmac.compare_digest(trusted.encode(), provided.encode()):
+	proves itself with the shared secret. Without both, the realtime server sends
+	each viewer only themselves."""
+	provided = frappe.get_request_header(SECRET_HEADER) or ""
+	if not provided or not hmac.compare_digest(get_shared_secret().encode(), provided.encode()):
 		raise frappe.PermissionError
 
 	users = frappe.parse_json(users) if isinstance(users, str) else users
