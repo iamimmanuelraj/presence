@@ -40,7 +40,7 @@ Each feature applies to the users, DocTypes and times you choose:
 
 A user is hidden when Presence is enabled, the feature is on, and the user, the DocType and the moment are all in scope. Everyone always sees themselves.
 
-Daily windows use the system time zone from System Settings. A window whose end is before its start runs past midnight and belongs to the day it starts on: 22:00 to 06:00 on Monday covers Monday night and Tuesday morning.
+Daily windows use the system time zone from System Settings. The form shows the From and To of a date range in the time zone of whoever opens it, like every date and time in Desk. A window whose end is before its start runs past midnight and belongs to the day it starts on: 22:00 to 06:00 on Monday covers Monday night and Tuesday morning.
 
 ## Installation
 
