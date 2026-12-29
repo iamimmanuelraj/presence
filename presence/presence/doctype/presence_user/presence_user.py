@@ -18,7 +18,7 @@ class PresenceUser(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		to_time: DF.Time | None
-		user: DF.Link
+		user: DF.Link | None
 	# end: auto-generated types
 
 	pass

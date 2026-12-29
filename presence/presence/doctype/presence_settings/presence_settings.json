@@ -86,7 +86,7 @@
    "fieldname": "users",
    "fieldtype": "Table",
    "label": "Users",
-   "mandatory_depends_on": "eval:doc.user_scope!='Everyone'",
+   "mandatory_depends_on": "eval:doc.enabled && doc.user_scope!='Everyone'",
    "options": "Presence User"
   },
   {
@@ -108,7 +108,7 @@
    "fieldname": "doctypes",
    "fieldtype": "Table MultiSelect",
    "label": "DocTypes",
-   "mandatory_depends_on": "eval:doc.doctype_scope!='All DocTypes'",
+   "mandatory_depends_on": "eval:doc.enabled && doc.doctype_scope!='All DocTypes'",
    "options": "Presence DocType"
   },
   {
@@ -131,7 +131,7 @@
    "fieldname": "from_time",
    "fieldtype": "Time",
    "label": "From Time",
-   "mandatory_depends_on": "eval:doc.schedule=='Daily Time Window'"
+   "mandatory_depends_on": "eval:doc.enabled && doc.schedule=='Daily Time Window'"
   },
   {
    "depends_on": "eval:doc.schedule=='Daily Time Window'",
@@ -139,7 +139,7 @@
    "fieldname": "to_time",
    "fieldtype": "Time",
    "label": "To Time",
-   "mandatory_depends_on": "eval:doc.schedule=='Daily Time Window'"
+   "mandatory_depends_on": "eval:doc.enabled && doc.schedule=='Daily Time Window'"
   },
   {
    "depends_on": "eval:doc.schedule=='Date and Time Range'",
@@ -231,7 +231,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-20 18:00:00.000000",
+ "modified": "2026-12-29 17:03:26.926124",
  "modified_by": "Administrator",
  "module": "Presence",
  "name": "Presence Settings",

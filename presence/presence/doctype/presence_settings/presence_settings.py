@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import get_datetime
+from frappe.utils import cint, get_datetime
 
 from presence import visibility
 
@@ -48,6 +48,9 @@ class PresenceSettings(Document):
 		self.user_scope = self.user_scope or visibility.USERS_EVERYONE
 		self.doctype_scope = self.doctype_scope or visibility.DOCTYPES_ALL
 		self.schedule = self.schedule or visibility.SCHEDULE_ALWAYS
+		if not cint(self.enabled):
+			# The form hides every section now, so an unfinished one must not refuse the save.
+			return
 		self.validate_users()
 		self.validate_doctypes()
 		self.validate_schedule()
@@ -62,12 +65,14 @@ class PresenceSettings(Document):
 			)
 
 	def validate_users(self):
-		self.validate_unique("users", "user", _("User"))
 		if self.user_scope == visibility.USERS_EVERYONE:
 			return
 		if not self.users:
 			frappe.throw(_("Add at least one user to the Users table."), title=_("Who to Hide"))
+		self.validate_unique("users", "user", _("User"))
 		for row in self.users:
+			if not row.user:
+				frappe.throw(_("Row {0}: choose a user.").format(row.idx), title=_("Who to Hide"))
 			if not row.own_window:
 				continue
 			if self.user_scope != visibility.USERS_SELECTED:
@@ -84,9 +89,11 @@ class PresenceSettings(Document):
 			self.validate_weekdays()
 
 	def validate_doctypes(self):
-		self.validate_unique("doctypes", "document_type", _("DocType"))
-		if self.doctype_scope != visibility.DOCTYPES_ALL and not self.doctypes:
+		if self.doctype_scope == visibility.DOCTYPES_ALL:
+			return
+		if not self.doctypes:
 			frappe.throw(_("Add at least one DocType."), title=_("Where to Hide"))
+		self.validate_unique("doctypes", "document_type", _("DocType"))
 
 	def validate_schedule(self):
 		if self.schedule == visibility.SCHEDULE_DAILY:
