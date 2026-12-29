@@ -86,7 +86,7 @@ All rules live in one place, `presence/visibility.py`, and every route asks it.
 
 - **Live Viewers.** Frappe sends the viewer list from its realtime server when someone opens or closes a form. Presence takes over Frappe's `doc_open` and `doc_close` realtime events through Frappe's own per-app realtime extension point: `realtime/handlers.js` for the Node server and `presence/realtime/handlers.py` for the Python server. Each viewer is sent their own list when they open a document, and again only when that list changes. On a bench that serves several sites, sites without Presence keep Frappe's exact behaviour. If Presence can't read its rules, for example while the web server restarts, each viewer is sent only themselves, and the right list follows once it can.
 - **View History.** A `View Log` `after_insert` hook removes the entry when its viewer is hidden, judged at the moment of the view. This covers Frappe's deferred inserts too. No Deleted Document copy is kept, and the realtime list update that would name the viewer is not sent.
-- **For your own apps.** `presence.api.get_my_status` tells a signed-in user whether they are hidden right now, for each feature, so an SDK app can show a "you're hidden" badge.
+- **For your own apps.** `presence.api.get_my_status` tells a signed-in user whether they are hidden right now, for each feature, so an SDK app can show a "you're hidden" badge. Pass a `doctype` to ask about that DocType. Without one, the answer is `true` when there is any DocType where the user is hidden.
 
 Apart from that realtime takeover, Presence uses only Frappe's documented extension points: DocTypes, `doc_events` and `add_to_apps_screen`. It overrides none of Desk's JavaScript and patches nothing in Frappe's code.
 
