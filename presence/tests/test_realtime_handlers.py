@@ -98,3 +98,56 @@ class TestRealtimeHandlers(UnitTestCase):
 		self.assertEqual(room("ToDo", 7), room("ToDo", "7"))
 		self.assertNotEqual(room("ToDo", "T-1"), room("ToDo", "T-2"))
 		self.assertTrue(room("ToDo", "2026/1").endswith('["ToDo", "2026/1"]'))
+
+	def test_closing_a_document_that_was_not_open_does_nothing(self):
+		alice, bob, carol = (self.server.connect(user) for user in (ALICE, BOB, "carol@example.com"))
+
+		async def run():
+			for socket in (alice, bob):
+				await handlers.doc_open(socket, "ToDo", "T-1")
+			sent = len(alice.viewers)
+			await handlers.doc_close(carol, "ToDo", "T-1")
+			self.assertEqual(len(alice.viewers), sent)
+
+		asyncio.run(run())
+
+	def test_events_that_do_not_name_a_document_are_ignored(self):
+		alice = self.server.connect(ALICE)
+
+		async def run():
+			for args in (
+				(),
+				("ToDo",),
+				("ToDo", ""),
+				("ToDo", None),
+				("ToDo", {}),
+				("ToDo", ["a"]),
+				(["ToDo"], "a"),
+				("ToDo", "a" * 1001),
+				("T" * 1001, "a"),
+			):
+				await handlers.doc_open(alice, *args)
+				await handlers.doc_close(alice, *args)
+			self.assertEqual(self.server.rooms, {})
+			for docname in (7, "\U0001f600" * 140):
+				await handlers.doc_open(alice, "ToDo", docname)
+			self.assertEqual(len(self.server.rooms), 2)
+
+		asyncio.run(run())
+
+	def test_the_log_quotes_the_document(self):
+		alice, bob = (self.server.connect(user) for user in (ALICE, BOB))
+
+		async def run():
+			await handlers.doc_open(alice, "ToDo", "100%\nnew")
+			with (
+				patch.object(handlers, "_visible_viewers", side_effect=RuntimeError("no database")),
+				self.assertLogs(handlers.logger, "ERROR") as logs,
+			):
+				await handlers.doc_open(bob, "ToDo", "100%\nnew")
+			self.assertEqual(
+				logs.records[0].getMessage(),
+				r"presence: could not work out the viewers of 'ToDo' '100%\nnew'",
+			)
+
+		asyncio.run(run())

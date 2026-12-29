@@ -12,6 +12,7 @@
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const { format } = require("node:util");
 
 const presence_handlers = require("../../realtime/handlers.js");
 
@@ -33,6 +34,8 @@ class Namespace {
 		this.name = "/test_site";
 		this.sockets = new Map();
 		this.adapter = { rooms: new Map() };
+		this.requests = 0;
+		this.web_server_down = false;
 	}
 	to(sid) {
 		return { emit: (event, data) => this.sockets.get(sid)?.sent.push([event, data]) };
@@ -70,6 +73,10 @@ class Socket {
 	}
 	async has_permission() {}
 	async frappe_request(path, args) {
+		this.nsp.requests++;
+		if (this.nsp.web_server_down) {
+			throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+		}
 		const message = viewer_lists(args.doctype, JSON.parse(args.users));
 		return { ok: true, json: async () => ({ message }) };
 	}
@@ -106,4 +113,48 @@ test("every document has a room of its own", () => {
 	assert.equal(viewers_room("ToDo", 7), viewers_room("ToDo", "7"));
 	assert.notEqual(viewers_room("ToDo", "T-1"), viewers_room("ToDo", "T-2"));
 	assert.match(viewers_room("ToDo", "2026/1"), /\["ToDo","2026\/1"\]$/);
+});
+
+test("closing a document that was not open does nothing", async () => {
+	const [alice, bob, carol] = [ALICE, BOB, "carol@example.com"].map((u) => new Socket(nsp, u));
+	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+	const [requests, sent] = [nsp.requests, alice.sent.length];
+	await carol.send("doc_close", "ToDo", "T-1");
+	assert.equal(nsp.requests, requests);
+	assert.equal(alice.sent.length, sent);
+});
+
+test("events that don't name a document are ignored", async () => {
+	const socket = new Socket(nsp, ALICE);
+	for (const args of [
+		[],
+		["ToDo"],
+		["ToDo", ""],
+		["ToDo", null],
+		["ToDo", {}],
+		["ToDo", ["a"]],
+		[["ToDo"], "a"],
+		["ToDo", "a".repeat(1001)],
+		["T".repeat(1001), "a"],
+	]) {
+		await socket.send("doc_open", ...args);
+		await socket.send("doc_close", ...args);
+	}
+	assert.equal(nsp.adapter.rooms.size, 0);
+	for (const docname of [7, "\u{1F600}".repeat(140)])
+		await socket.send("doc_open", "ToDo", docname);
+	assert.equal(nsp.adapter.rooms.size, 2);
+});
+
+test("the log quotes the document and says why", async (t) => {
+	const warn = t.mock.method(console, "warn", () => {});
+	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
+	await alice.send("doc_open", "ToDo", "100%\nnew");
+	nsp.web_server_down = true;
+	await bob.send("doc_open", "ToDo", "100%\nnew");
+	assert.equal(warn.mock.callCount(), 1);
+	assert.equal(
+		format(...warn.mock.calls[0].arguments),
+		'presence: could not work out the viewers of ["ToDo","100%\\nnew"] connect ECONNREFUSED'
+	);
 });

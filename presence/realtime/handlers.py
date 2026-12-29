@@ -45,6 +45,19 @@ def viewers_room(doctype: str, docname: str) -> str:
 	return f"presence_viewers:{json.dumps([str(doctype), str(docname)])}"
 
 
+# The length is only a guard against huge values.
+MAX_LENGTH = 1000
+
+
+def is_document(sent: tuple) -> bool:
+	"""Whether what a client sent can name a document: a DocType and a name."""
+
+	def is_text(value: object) -> bool:
+		return isinstance(value, str) and 0 < len(value) <= MAX_LENGTH
+
+	return len(sent) == 2 and is_text(sent[0]) and (is_text(sent[1]) or type(sent[1]) is int)
+
+
 def take_over_frappe_viewer_events() -> None:
 	"""Unregister Frappe's doc_open and doc_close handlers. Safe to call twice."""
 	for event, frappe_fn in TAKEN_OVER.items():
@@ -60,13 +73,16 @@ take_over_frappe_viewer_events()
 with realtime.importing_app(CORE_APP):
 
 	@realtime.on("doc_open", allow_guest=True)
-	async def doc_open(socket: Socket, doctype: str, docname: str) -> None:
+	async def doc_open(socket: Socket, *args) -> None:
 		if APP not in socket.installed_apps:
-			return await frappe_handlers.doc_open(socket, doctype, docname)
+			return await frappe_handlers.doc_open(socket, *args)
+		if not is_document(args):
+			return
 
+		doctype, docname = args
 		room = viewers_room(doctype, docname)
 		if socket.sid not in socket.participants(room):
-			if not await socket.has_permission(doctype, docname):
+			if not await socket.has_permission(doctype, str(docname)):
 				return
 			await socket.join(room)
 
@@ -77,11 +93,18 @@ with realtime.importing_app(CORE_APP):
 		await notify_doc_viewers(socket, doctype, docname)
 
 	@realtime.on("doc_close", allow_guest=True)
-	async def doc_close(socket: Socket, doctype: str, docname: str) -> None:
+	async def doc_close(socket: Socket, *args) -> None:
 		if APP not in socket.installed_apps:
-			return await frappe_handlers.doc_close(socket, doctype, docname)
+			return await frappe_handlers.doc_close(socket, *args)
+		if not is_document(args):
+			return
 
-		await socket.leave(viewers_room(doctype, docname))
+		doctype, docname = args
+		room = viewers_room(doctype, docname)
+		# Nothing changes for anyone when this client did not have the document open.
+		if socket.sid not in socket.participants(room):
+			return
+		await socket.leave(room)
 		tracked = [pair for pair in socket.get(TRACKED_KEY, []) if pair != [doctype, docname]]
 		await socket.set(TRACKED_KEY, tracked)
 		await notify_doc_viewers(socket, doctype, docname)
@@ -95,9 +118,6 @@ async def on_disconnect(socket: Socket) -> None:
 
 async def notify_doc_viewers(socket: Socket, doctype: str, docname: str) -> None:
 	"""Send each socket in the open-doc room the viewers it may see."""
-	if not (doctype and docname):
-		return
-
 	room = viewers_room(doctype, docname)
 	user_by_sid = {}
 	for sid in socket.participants(room):
@@ -113,7 +133,7 @@ async def notify_doc_viewers(socket: Socket, doctype: str, docname: str) -> None
 	try:
 		lists = await asyncio.to_thread(_visible_viewers, socket.site, socket.user, doctype, users)
 	except Exception:
-		logger.exception("presence: could not work out viewers for %s %s", doctype, docname)
+		logger.exception("presence: could not work out the viewers of %r %r", doctype, docname)
 		lists = {}
 
 	for sid, user in user_by_sid.items():
