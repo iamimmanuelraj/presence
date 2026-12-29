@@ -58,6 +58,10 @@ class TestPresenceSettings(IntegrationTestCase):
 		)
 		self.assertRejected(exempt_roles=[{"role": "System Manager"}, {"role": "System Manager"}])
 
+		message = frappe.get_message_log()[-1]
+		self.assertEqual(message.title, "Roles That Can See Hidden Users")
+		self.assertIn("Row 2: Role <strong>System Manager</strong> is already in row 1.", message.message)
+
 	def test_selected_doctypes_needs_a_doctype(self):
 		self.assertRejected(doctype_scope=v.DOCTYPES_SELECTED)
 		self.assertRejected(doctype_scope=v.DOCTYPES_EXCEPT)

@@ -118,9 +118,14 @@ class PresenceSettings(Document):
 			frappe.throw(_("Tick at least one day."), title=_("When to Hide"))
 
 	def validate_unique(self, table, field, label):
-		seen = set()
+		seen = {}
 		for row in self.get(table):
 			value = row.get(field)
 			if value in seen:
-				frappe.throw(_("{0} {1} is listed more than once.").format(label, frappe.bold(value)))
-			seen.add(value)
+				frappe.throw(
+					_("Row {0}: {1} {2} is already in row {3}.").format(
+						row.idx, label, frappe.bold(value), seen[value]
+					),
+					title=self.meta.get_label(table),
+				)
+			seen[value] = row.idx
