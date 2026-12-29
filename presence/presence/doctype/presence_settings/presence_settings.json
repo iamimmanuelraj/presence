@@ -156,61 +156,61 @@
    "label": "To"
   },
   {
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "days_column_break",
    "fieldtype": "Column Break"
   },
   {
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "days_label",
    "fieldtype": "Heading",
    "label": "Days"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "monday",
    "fieldtype": "Check",
    "label": "Monday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "tuesday",
    "fieldtype": "Check",
    "label": "Tuesday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "wednesday",
    "fieldtype": "Check",
    "label": "Wednesday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "thursday",
    "fieldtype": "Check",
    "label": "Thursday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "friday",
    "fieldtype": "Check",
    "label": "Friday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "saturday",
    "fieldtype": "Check",
    "label": "Saturday"
   },
   {
    "default": "1",
-   "depends_on": "eval:doc.schedule=='Daily Time Window' || doc.user_scope=='Selected Users'",
+   "depends_on": "eval:doc.schedule=='Daily Time Window' || (doc.user_scope=='Selected Users' && (doc.users || []).some((row) => row.own_window))",
    "fieldname": "sunday",
    "fieldtype": "Check",
    "label": "Sunday"
@@ -231,7 +231,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 17:03:26.926124",
+ "modified": "2026-12-29 17:12:30.159836",
  "modified_by": "Administrator",
  "module": "Presence",
  "name": "Presence Settings",
