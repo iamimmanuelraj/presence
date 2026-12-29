@@ -14,6 +14,7 @@ class PresenceUser(Document):
 		from frappe.types import DF
 
 		from_time: DF.Time | None
+		own_window: DF.Check
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
