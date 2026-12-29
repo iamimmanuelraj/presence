@@ -46,6 +46,8 @@ Daily windows use the system time zone from System Settings. The form shows the 
 
 Presence needs Frappe v16. It works with both of Frappe's realtime servers (Node, the default, and Python), and is tested on MariaDB, which CI uses, and on SQLite.
 
+### On your own bench
+
 ```bash
 cd ~/frappe-bench
 bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
@@ -53,11 +55,114 @@ bench --site your-site install-app presence
 bench restart
 ```
 
-Restart the realtime server after installing or updating Presence, so it loads Presence's handlers: `bench restart` in production, or restart `bench socketio` in development.
+`bench restart` is for production. In development it restarts nothing: stop `bench start` with Ctrl+C and start it again. Restarting only `bench socketio` is not enough after installing, because the web server that is still running does not know the new app and answers the site with errors.
 
-Presence's realtime handlers ask your site's web server who may see whom. They call `webserver_host` and `webserver_port` from `common_site_config.json`, or the same machine when `webserver_host` is not set. If the web server runs on another machine or in another container than the realtime server, set `webserver_host` once and restart the realtime server. With Frappe Manager, for example, run `bench set-config -g webserver_host frappe`. Until the web server can be reached, nobody is shown as a viewer, and the Node realtime server's log says why.
+Always restart, even when another site on the bench already has Presence. Pages that were open before the install keep showing everyone until the realtime server restarts or the page is reloaded. Restart after every update of Presence too.
 
-Then open **Presence Settings** from the apps screen or the awesomebar.
+Then open **Presence Settings** from the apps screen or the awesomebar. Nothing is hidden until you [set it up](#setting-it-up).
+
+### With Frappe Manager
+
+Frappe Manager runs the web server and the realtime server in separate containers, so tell Presence once where the web server is. Open a shell in the bench:
+
+```bash
+fm shell your-bench
+```
+
+Run these in it, then leave it with `exit`:
+
+```bash
+bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
+bench --site your-site install-app presence
+bench set-config -g webserver_host frappe
+```
+
+Then restart the bench:
+
+```bash
+fm restart your-bench
+```
+
+From Frappe Manager 1.0 on, the command is `fmx` instead of `fm`.
+
+### With Pilot
+
+```bash
+pilot -b your-bench get-app https://github.com/iamimmanuelraj/presence --branch version-16
+pilot -b your-bench install-app your-site presence
+pilot -b your-bench restart
+```
+
+In development, stop `pilot start` with Ctrl+C and start it again instead of the last command.
+
+### On Frappe Cloud
+
+This needs a private bench group, on Frappe v16.
+
+1. In the bench group, open **Apps** and press **Add App**. Pick Presence, or **Add from GitHub** with this repository and the branch `version-16`.
+2. Deploy the update of the bench group, with your site selected.
+3. On the site, open **Apps**, press **Install App** and pick Presence.
+4. Reload the pages of the site that are open.
+
+### When the web server runs somewhere else
+
+Presence's realtime handlers ask your site's web server who may see whom. They call `webserver_host` and `webserver_port` from `common_site_config.json`, or the same machine when `webserver_host` is not set. If the web server runs on another machine or in another container than the realtime server, set `webserver_host` once with `bench set-config -g webserver_host <host>`, and restart the realtime server. Until the web server can be reached, nobody is shown as a viewer, and the Node realtime server's log says why.
+
+## Uninstalling
+
+Uninstalling deletes your rules, and everyone shows up as a viewer again. To only stop hiding, untick **Enable Presence** instead: that keeps the rules. If you may want them back later, note them down first, because a new install starts with empty settings.
+
+### From your own bench
+
+1. In the bench's folder, uninstall Presence from the site. Frappe asks you to confirm, and backs up the database first.
+
+	```bash
+	bench --site your-site uninstall-app presence
+	```
+
+2. Repeat that for every other site that should lose Presence. `bench --site your-site list-apps` shows whether a site has it.
+3. When no site uses Presence any more, remove it from the bench. The command stops with an error if a site still has it.
+
+	```bash
+	bench remove-app presence
+	```
+
+4. Restart, with `bench restart` in production, or by stopping and starting `bench start` in development. Do this even if you skip step 3. Until then, people on pages that were already open see only themselves as viewers. Reloading the page helps too.
+
+If you set `webserver_host` only for Presence, take it out before the restart: `bench config remove-common-config webserver_host`. Frappe's own realtime server uses it as well, so leave it if the bench needed it before.
+
+### With Frappe Manager
+
+Run steps 1 to 3 in `fm shell your-bench`, then `fm restart your-bench`.
+
+### With Pilot
+
+Pilot makes no backup when it uninstalls an app, so take one first if you want one.
+
+```bash
+pilot -b your-bench uninstall-app your-site presence
+pilot -b your-bench restart
+```
+
+This also removes Presence from the bench when no other site uses it. In development, stop and start `pilot start` instead of the last command.
+
+### On Frappe Cloud
+
+1. On the site, open **Apps**, and choose **Uninstall** in the menu next to Presence. You can tick an offsite backup there.
+2. When no site of the bench group uses it any more, open **Apps** in the bench group, choose **Remove App** in the menu next to Presence, and deploy.
+3. Reload the pages of the site that are open.
+
+### What stays behind
+
+Uninstalling removes Presence Settings with its change history, and Presence's DocTypes, tables and module. Frappe's own viewer list and View Log work as before. Views that were hidden while Presence was on were never kept, so they don't come back. This is left, and none of it changes how the site works:
+
+| What | Where | How to remove it |
+|---|---|---|
+| A copy of the settings and of Presence's DocTypes | **Deleted Document** list of the site | Delete the entries there |
+| The database backup, which holds the rules | `sites/your-site/private/backups` | Delete the files, or uninstall with `--no-backup` |
+| The app's code | `archived/apps` in the bench | Delete the folder, or run `bench remove-app` with `--no-backup` |
+| A link to the app's logo, which leads nowhere | `sites/assets/presence` in the bench | Goes with the next `bench build` |
+| A random secret of the two servers, `presence_realtime_secret` | The bench's queue Redis | Harmless. It is of no use without Presence |
 
 ## Setting it up
 
