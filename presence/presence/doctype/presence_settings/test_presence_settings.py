@@ -75,6 +75,19 @@ class TestPresenceSettings(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			doc.run_method("validate")
 
+	def test_a_window_can_start_or_end_at_midnight(self):
+		"""MariaDB returns midnight as a zero duration, so load and save it again."""
+		for start, end in (("22:00:00", "00:00:00"), ("00:00:00", "06:00:00")):
+			times = {"from_time": start, "to_time": end}
+			row = {"user": USER, "own_window": 1, **times}
+			set_settings(
+				enabled=1, schedule=v.SCHEDULE_DAILY, **times, user_scope=v.USERS_SELECTED, users=[row]
+			)
+			doc = frappe.get_doc("Presence Settings")
+			doc.hide_live_viewers = 1
+			doc.save()
+			self.assertEqual(frappe.db.get_single_value("Presence Settings", "hide_live_viewers"), 1)
+
 	def test_row_times_are_ignored_without_own_window(self):
 		"""New rows get the current time filled in; that must not hide anyone by itself."""
 		set_settings(
