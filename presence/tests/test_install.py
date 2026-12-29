@@ -152,6 +152,26 @@ class TestImportFromGhost(IntegrationTestCase):
 		self.assertTrue(import_from_ghost())
 		self.assertEqual([r.user for r in self.settings().users], [USER])
 
+	def test_current_layout_with_a_list_that_is_gone(self):
+		"""Every DocType or user in Ghost's list was deleted since."""
+		for doctype, fields in CURRENT_TABLES.items():
+			make_table(doctype, fields)
+		add_rows("Ghost DocType", "doctypes", [{"document_type": "No Such DocType"}])
+		add_rows("Ghost User", "users", [{"user": MISSING, "own_window": "0"}])
+		for scope, everything, gone, enabled in (
+			("doctype_scope", "All DocTypes", "Selected DocTypes", 0),
+			("doctype_scope", "All DocTypes", "All DocTypes Except Selected", 1),
+			("user_scope", "Everyone", "Selected Users", 0),
+			("user_scope", "Everyone", "Everyone Except Selected Users", 1),
+		):
+			with self.subTest(gone):
+				set_settings()
+				frappe.db.delete("Singles", {"doctype": "Ghost Settings"})
+				set_ghost_singles({"enabled": "1", "hide_live_viewers": "1", scope: gone})
+				self.assertTrue(import_from_ghost())
+				s = self.settings()
+				self.assertEqual((s.enabled, s.get(scope), s.hide_live_viewers), (enabled, everything, 1))
+
 	def test_v0_global_switch(self):
 		set_ghost_singles({"hide_document_viewers_globally": "1"})
 		self.assertTrue(import_from_ghost())

@@ -108,7 +108,28 @@ def copy_current(settings, ghost: dict) -> bool:
 					table_field,
 					{f: typed(row_meta.get_field(f).fieldtype, row.get(f)) for f in row},
 				)
+	drop_empty_lists(settings)
 	return True
+
+
+def drop_empty_lists(settings) -> None:
+	"""Settle a rule whose whole list is gone, because Presence Settings refuses an empty list.
+
+	"All except" nothing is all of them. "Selected" with nothing selected hides nobody, so
+	Presence is left switched off."""
+	for scope, table, everything, selected in (
+		("user_scope", "users", "Everyone", "Selected Users"),
+		("doctype_scope", "doctypes", "All DocTypes", "Selected DocTypes"),
+	):
+		if settings.get(table) or settings.get(scope) == everything:
+			continue
+		if settings.get(scope) == selected and cint(settings.enabled):
+			settings.enabled = 0
+			print(
+				f"Presence: nothing in Ghost's list for {selected} exists any more, so Presence is "
+				"switched off. Review Presence Settings."
+			)
+		settings.set(scope, everything)
 
 
 def copy_v0(settings, ghost: dict) -> bool:
