@@ -32,13 +32,14 @@ def get_shared_secret() -> str:
 	return secret.decode()
 
 
-@frappe.whitelist(methods=["GET", "POST"])
+# Open to a request without a session, because the lists are for everyone on the document and
+# must not depend on the session of whoever left it. The shared secret is the guard.
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])  # nosemgrep
 def viewer_lists(doctype: str, users: str | list) -> dict:
 	"""The viewers of a ``doctype`` document that each viewer may see.
 
-	Only the realtime server may call this, on behalf of a signed-in viewer: it
-	proves itself with the shared secret. Without both, the realtime server sends
-	each viewer only themselves."""
+	Only the realtime server may call this. It proves itself with the shared
+	secret."""
 	provided = frappe.get_request_header(SECRET_HEADER) or ""
 	if not provided or not hmac.compare_digest(get_shared_secret().encode(), provided.encode()):
 		raise frappe.PermissionError

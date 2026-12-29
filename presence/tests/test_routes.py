@@ -290,22 +290,17 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 		super().setUpClass()
 		setup_fixtures()
 
-	def call(self, secret, signed_in=True):
+	def call(self, secret):
 		headers = {SECRET_HEADER: secret} if secret else {}
 		params = {"doctype": TRACKED_DOCTYPE, "users": frappe.as_json([HIDDEN, VISIBLE])}
-		if signed_in:
-			params["sid"] = self.sid
-			frappe.db.commit()  # nosemgrep: signing in writes on this connection
 		return self.get(self.method("presence.api.realtime.viewer_lists"), params, headers=headers)
 
 	def test_needs_the_shared_secret(self):
 		self.assertEqual(self.call(None).status_code, 403)
 		self.assertEqual(self.call("wrong-secret").status_code, 403)
 
-	def test_needs_a_signed_in_viewer(self):
-		self.assertEqual(self.call(get_shared_secret(), signed_in=False).status_code, 403)
-
-	def test_returns_lists_with_the_secret(self):
+	def test_the_secret_is_enough(self):
+		"""No session is needed: the viewer who left may have signed out."""
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
 		frappe.db.commit()  # nosemgrep: the test client reads through its own connection
 		try:

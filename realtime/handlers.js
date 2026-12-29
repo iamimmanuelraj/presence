@@ -13,7 +13,7 @@
 // Each viewer is then sent their own list, worked out on the web server by
 // presence.api.realtime.viewer_lists, the same rules the Python server and the REST API
 // use (see web_server.js for how it is called). If those rules can't be fetched, each viewer
-// is sent only themselves: Presence fails closed.
+// is sent only themselves until they can: Presence fails closed.
 
 const web_server = require("./web_server");
 
@@ -22,9 +22,9 @@ const TAKEN_OVER = ["doc_open", "doc_close"];
 // The key of a document. It holds the DocType and the name as two separate values.
 const document_key = (doctype, docname) => JSON.stringify([String(doctype), String(docname)]);
 
-// The documents that are open now: namespace -> key -> { viewers }. "viewers" maps each socket
-// to { doctype, docname, seen }: the document as that client named it, and the viewer list it
-// was last sent.
+// The documents that are open now: namespace -> key -> { site, viewers, retry, failures }.
+// "viewers" maps each socket to { doctype, docname, seen }: the document as that client named
+// it, and the viewer list it was last sent.
 const open_documents = new WeakMap();
 
 // Whether these can name a document. The length is only a guard against huge values.
@@ -66,7 +66,10 @@ function presence_handlers(socket) {
 function open(socket, key, viewer) {
 	if (!open_documents.has(socket.nsp)) open_documents.set(socket.nsp, new Map());
 	const documents = open_documents.get(socket.nsp);
-	if (!documents.has(key)) documents.set(key, { viewers: new Map() });
+	if (!documents.has(key)) {
+		const site = web_server.site_of(socket);
+		documents.set(key, { site, viewers: new Map(), retry: null, failures: 0 });
+	}
 	const document = documents.get(key);
 	document.viewers.set(socket, viewer);
 	return update_viewers(document);
@@ -76,8 +79,27 @@ async function close(socket, key) {
 	const documents = open_documents.get(socket.nsp);
 	const document = documents.get(key);
 	document.viewers.delete(socket);
-	if (document.viewers.size) await update_viewers(document);
-	else documents.delete(key);
+	if (document.viewers.size) return update_viewers(document);
+	clearTimeout(document.retry);
+	documents.delete(key);
+}
+
+// Tries again after the viewers of a document could not be worked out, unless that is planned
+// already. The wait grows with every try that fails.
+const RETRY_SECONDS = [2, 5, 15, 60];
+
+function retry_later(document) {
+	if (document.retry) return;
+	const seconds = RETRY_SECONDS[Math.min(document.failures++, RETRY_SECONDS.length - 1)];
+	document.retry = setTimeout(() => {
+		document.retry = null;
+		update_viewers(document);
+	}, seconds * 1000);
+}
+
+function stop_retrying(document) {
+	clearTimeout(document.retry);
+	Object.assign(document, { retry: null, failures: 0 });
 }
 
 // Whether this client may read the document. Also notes who the client is signed in as.
@@ -105,15 +127,18 @@ const same_users = (a, b) => a.length === b.length && a.every((user) => b.includ
 //
 // A client that opens a document always gets one answer. After that it is only told when its
 // own list changes, whoever comes or goes.
-async function update_viewers({ viewers }) {
+async function update_viewers(document) {
+	const { site, viewers } = document;
 	const asked = [...viewers];
-	const [[socket, { doctype, docname }]] = asked;
+	const [[, { doctype, docname }]] = asked;
 	const users = [...new Set(asked.map(([socket]) => socket.presence_user))];
 	let lists = {};
 	try {
-		lists = await web_server.viewer_lists(socket, doctype, users);
+		lists = await web_server.viewer_lists(site, doctype, users);
+		stop_retrying(document);
 	} catch (err) {
 		warn("could not work out the viewers of", doctype, docname, err);
+		if (viewers.size) retry_later(document);
 	}
 
 	for (const [socket, viewer] of asked) {

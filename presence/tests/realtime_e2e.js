@@ -371,7 +371,14 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 	);
 
 	const sort = (list) => [...list].sort();
+	let total = 0;
 	let failed = 0;
+	const report = (label, problems) => {
+		total++;
+		if (problems.length) failed++;
+		console.log(`${problems.length ? "FAIL " : "ok   "} ${label}`);
+		for (const p of problems) console.log(`      ${p}`);
+	};
 	for (const [label, values, expected] of cases) {
 		await settings(admin, values);
 		const wire = [];
@@ -426,13 +433,28 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 			problems.push(`after Carol's tab closed, Alice saw ${sockets[ALICE].last}`);
 		for (const s of Object.values(sockets)) s.close();
 		await sleep(300);
-		if (problems.length) {
-			failed++;
-			console.log(`FAIL  ${label}`);
-			for (const p of problems) console.log(`      ${p}`);
-		} else {
-			console.log(`ok    ${label}`);
+		report(label, problems);
+	}
+	// Someone who has signed out leaves: the others still see each other.
+	{
+		await settings(admin, {});
+		const wire = [];
+		const alice = await connect(sids[ALICE], ALICE, wire);
+		const bob = await connect(sids[BOB], BOB, wire);
+		const carol_sid = await login(CAROL, TEST_USER_KEY);
+		const carol = await connect(carol_sid, CAROL, wire);
+		for (const socket of [alice, bob, carol]) {
+			socket.emit("doc_open", "Note", note);
+			await sleep(400);
 		}
+		await call(carol_sid, "POST", "/api/method/logout");
+		carol.emit("doc_close", "Note", note);
+		await sleep(700);
+		const problems = [alice, bob]
+			.filter((socket) => sort(socket.last).join() !== [ALICE, BOB].join())
+			.map((socket) => `${socket.presence_user} saw ${JSON.stringify(socket.last)}`);
+		for (const socket of [alice, bob, carol]) socket.close();
+		report("someone who signed out leaves", problems);
 	}
 	// Everything else Frappe sends in realtime still arrives, with Presence on.
 	{
@@ -452,17 +474,15 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 		await sleep(1500);
 		socket.close();
 		await call(admin, "DELETE", `/api/resource/Note/${extra}`);
-		if (updates > 0) {
-			console.log("ok    other realtime events still arrive");
-		} else {
-			failed++;
-			console.log("FAIL  other realtime events still arrive: no list_update reached Alice");
-		}
+		report(
+			"other realtime events still arrive",
+			updates ? [] : ["no list_update reached Alice"]
+		);
 	}
 
 	await settings(admin, OFF);
 	await call(admin, "DELETE", `/api/resource/Note/${note}`);
-	console.log(`\n${cases.length + 1 - failed} of ${cases.length + 1} realtime cases passed`);
+	console.log(`\n${total - failed} of ${total} realtime cases passed`);
 	process.exit(failed ? 1 : 0);
 })().catch((err) => {
 	console.error(err);

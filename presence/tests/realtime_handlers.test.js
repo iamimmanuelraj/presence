@@ -30,20 +30,19 @@ function viewer_lists(doctype, users) {
 	);
 }
 
+let web;
+
 // The site's web server, as realtime/web_server.js answers for it.
 mock.method(web_server, "user_of", async (socket) => socket.signed_in_as);
 mock.method(web_server, "can_read", async () => true);
-mock.method(web_server, "viewer_lists", async ({ nsp }, doctype, users) => {
-	nsp.requests++;
-	if (nsp.web_server_down) throw new Error("no answer");
+mock.method(web_server, "viewer_lists", async (site, doctype, users) => {
+	assert.equal(site, "test_site");
+	web.requests++;
+	if (web.down) throw new Error("no answer");
 	return viewer_lists(doctype, users);
 });
 
-class Namespace {
-	name = "/test_site";
-	requests = 0;
-	web_server_down = false;
-}
+const new_namespace = () => ({ name: "/test_site" });
 
 // A socket as Frappe hands it to an app.
 class Socket {
@@ -80,7 +79,8 @@ async function settle() {
 
 let nsp;
 beforeEach(() => {
-	nsp = new Namespace();
+	web = { requests: 0, down: false };
+	nsp = new_namespace();
 });
 
 test("viewers of a document see each other, without hidden users", async () => {
@@ -114,7 +114,7 @@ test("a client that opens a document always gets one answer", async () => {
 
 test("a hidden user makes no difference to what others are sent", async () => {
 	const visit = async (hidden_too) => {
-		const nsp = new Namespace();
+		const nsp = new_namespace();
 		const [alice, bob, hidden] = [ALICE, BOB, HIDDEN].map((user) => new Socket(nsp, user));
 		const hidden_does = async (event) => hidden_too && hidden.send(event, HIDDEN_ON, "S-1");
 		await alice.send("doc_open", HIDDEN_ON, "S-1");
@@ -128,6 +128,52 @@ test("a hidden user makes no difference to what others are sent", async () => {
 		return [alice.sent, bob.sent];
 	};
 	assert.deepEqual(await visit(true), await visit(false));
+});
+
+test("viewers see each other again once the web server answers", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const warn = t.mock.method(console, "warn", () => {});
+	const wait = async (seconds) => {
+		t.mock.timers.tick(seconds * 1000);
+		await settle();
+	};
+	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
+	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+
+	web.down = true;
+	for (let i = 0; i < 4; i++) await bob.send("doc_open", "ToDo", "T-1");
+	assert.deepEqual(alice.viewers.at(-1), [ALICE]);
+	assert.equal(warn.mock.callCount(), 4);
+
+	// What happens on the document in the meantime does not put the next try off.
+	await wait(2);
+	assert.equal(warn.mock.callCount(), 5);
+	web.down = false;
+	await wait(4);
+	assert.deepEqual(alice.viewers.at(-1), [ALICE]);
+	await wait(1);
+	assert.deepEqual(alice.viewers.at(-1), [ALICE, BOB]);
+	assert.deepEqual(bob.viewers.at(-1), [ALICE, BOB]);
+
+	const { requests } = web;
+	await wait(600);
+	assert.equal(web.requests, requests);
+});
+
+test("nothing is tried again for a document that everyone has left", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	t.mock.method(console, "warn", () => {});
+	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
+	web.down = true;
+	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+	// Alice leaves while the last answer is still on its way.
+	bob.send("doc_open", "ToDo", "T-1");
+	alice.send("disconnect");
+	await bob.send("disconnect");
+	const { requests } = web;
+	t.mock.timers.tick(600_000);
+	await settle();
+	assert.equal(web.requests, requests);
 });
 
 test("each client gets the name in the form it sent", async () => {
@@ -150,9 +196,9 @@ test("every document has a key of its own", () => {
 test("closing a document that was not open does nothing", async () => {
 	const [alice, bob, carol] = [ALICE, BOB, "carol@example.com"].map((u) => new Socket(nsp, u));
 	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
-	const [requests, sent] = [nsp.requests, alice.sent.length];
+	const [requests, sent] = [web.requests, alice.sent.length];
 	await carol.send("doc_close", "ToDo", "T-1");
-	assert.equal(nsp.requests, requests);
+	assert.equal(web.requests, requests);
 	assert.equal(alice.sent.length, sent);
 });
 
@@ -179,10 +225,11 @@ test("events that don't name a document are ignored", async () => {
 });
 
 test("the log quotes the document and says why", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const warn = t.mock.method(console, "warn", () => {});
 	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
 	await alice.send("doc_open", "ToDo", "100%\nnew");
-	nsp.web_server_down = true;
+	web.down = true;
 	await bob.send("doc_open", "ToDo", "100%\nnew");
 	assert.equal(warn.mock.callCount(), 1);
 	assert.equal(
