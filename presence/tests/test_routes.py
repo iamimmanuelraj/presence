@@ -11,7 +11,6 @@
 The realtime servers themselves are exercised end to end by
 presence/tests/realtime_e2e.js against a running bench (see the README)."""
 
-from datetime import timedelta
 from unittest.mock import patch
 
 import frappe
@@ -86,14 +85,18 @@ class TestViewHistory(IntegrationTestCase):
 		self.open_as(HIDDEN)
 		self.assertIn(HIDDEN, view_logs(self.doc))
 
+	def deleted_views(self):
+		return frappe.db.count("Deleted Document", {"deleted_doctype": "View Log"})
+
 	def test_selected_user_view_is_not_kept(self):
+		before = self.deleted_views()
 		set_settings(enabled=1, hide_view_history=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
 		self.open_as(HIDDEN)
 		self.open_as(VISIBLE)
 		self.assertEqual(view_logs(self.doc), [VISIBLE])
 		# Desk's form sidebar reads the same docinfo the SDKs get.
 		self.assertNotIn(HIDDEN, self.open_as(VISIBLE))
-		self.assertFalse(frappe.db.exists("Deleted Document", {"deleted_doctype": "View Log"}))
+		self.assertEqual(self.deleted_views(), before)
 
 	def test_except_mode_keeps_only_listed_users(self):
 		set_settings(enabled=1, hide_view_history=1, user_scope=v.USERS_EXCEPT, users=[{"user": VISIBLE}])
@@ -279,20 +282,16 @@ class TestLiveViewerLists(IntegrationTestCase):
 
 	def test_daily_window_from_saved_settings(self):
 		"""Saved Time fields round-trip through the database and the cache."""
-		now = now_datetime()
-		start = (now - timedelta(minutes=5)).strftime("%H:%M:%S")
-		end = (now + timedelta(minutes=5)).strftime("%H:%M:%S")
-		set_settings(enabled=1, hide_live_viewers=1, schedule=v.SCHEDULE_DAILY, from_time=start, to_time=end)
-		self.assertEqual(self.lists()[VISIBLE], [VISIBLE])
 		set_settings(
 			enabled=1,
 			hide_live_viewers=1,
 			schedule=v.SCHEDULE_DAILY,
-			from_time=(now + timedelta(hours=1)).strftime("%H:%M:%S"),
-			to_time=(now + timedelta(hours=2)).strftime("%H:%M:%S"),
+			from_time="09:00:00",
+			to_time="17:00:00",
 		)
-		if (now + timedelta(hours=2)).date() == now.date():
-			self.assertEqual(self.lists()[VISIBLE], [HIDDEN, VISIBLE, AUDITOR])
+		for at, seen in (("08:59:59", [HIDDEN, VISIBLE, AUDITOR]), ("09:00:00", [VISIBLE])):
+			with self.freeze_time(f"2026-01-14 {at}"):
+				self.assertEqual(self.lists()[VISIBLE], seen, at)
 
 
 class TestRealtimeEndpoint(FrappeAPITestCase):
