@@ -6,7 +6,7 @@
 - View history: the form load that Desk and the SDKs call (getdoc), Frappe's
   deferred insert, the REST resource API, the RPC list method and get_count.
 - Live viewers: the endpoint the Node realtime server asks, per recipient,
-  with exempt roles, and its socket-secret guard.
+  with exempt roles, and its shared-secret guard.
 
 The realtime servers themselves are exercised end to end by
 presence/tests/realtime_e2e.js against a running bench (see the README)."""
@@ -16,12 +16,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.desk.form.load import getdoc
-from frappe.realtime import get_socketio_secret
 from frappe.tests import IntegrationTestCase
 from frappe.tests.test_api import FrappeAPITestCase
 from frappe.utils import add_to_date, now_datetime
 
 from presence import visibility as v
+from presence.api.realtime import SECRET_HEADER, get_shared_secret
 from presence.tests.utils import (
 	AUDITOR_ROLE,
 	ROLE,
@@ -291,25 +291,25 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 		setup_fixtures()
 
 	def call(self, secret, signed_in=True):
-		headers = {"X-Frappe-Socket-Secret": secret} if secret else {}
+		headers = {SECRET_HEADER: secret} if secret else {}
 		params = {"doctype": TRACKED_DOCTYPE, "users": frappe.as_json([HIDDEN, VISIBLE])}
 		if signed_in:
 			params["sid"] = self.sid
 			frappe.db.commit()  # nosemgrep: signing in writes on this connection
 		return self.get(self.method("presence.api.realtime.viewer_lists"), params, headers=headers)
 
-	def test_needs_the_socket_secret(self):
+	def test_needs_the_shared_secret(self):
 		self.assertEqual(self.call(None).status_code, 403)
 		self.assertEqual(self.call("wrong-secret").status_code, 403)
 
 	def test_needs_a_signed_in_viewer(self):
-		self.assertEqual(self.call(get_socketio_secret(), signed_in=False).status_code, 403)
+		self.assertEqual(self.call(get_shared_secret(), signed_in=False).status_code, 403)
 
 	def test_returns_lists_with_the_secret(self):
 		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=[{"user": HIDDEN}])
 		frappe.db.commit()  # nosemgrep: the test client reads through its own connection
 		try:
-			res = self.call(get_socketio_secret())
+			res = self.call(get_shared_secret())
 			self.assertEqual(res.status_code, 200)
 			self.assertEqual(res.json["message"], {HIDDEN: [HIDDEN, VISIBLE], VISIBLE: [VISIBLE]})
 		finally:

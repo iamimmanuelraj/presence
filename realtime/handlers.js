@@ -12,10 +12,11 @@
 // on each socket: Frappe's listeners are removed and replaced with the ones below.
 // Each viewer is then sent their own list, worked out on the web server by
 // presence.api.realtime.viewer_lists, the same rules the Python server and the REST API
-// use. If those rules can't be fetched, each viewer is sent only themselves: Presence
-// fails closed.
+// use (see web_server.js for how it is called). If those rules can't be fetched, each viewer
+// is sent only themselves: Presence fails closed.
 
-const VIEWER_LISTS = "/api/method/presence.api.realtime.viewer_lists";
+const web_server = require("./web_server");
+
 const TAKEN_OVER = ["doc_open", "doc_close"];
 
 // Presence keeps the viewers of each document in a room of its own. The key holds the DocType
@@ -36,20 +37,16 @@ function presence_handlers(socket) {
 	// disconnect listener has nothing to announce.
 	socket.presence_open_documents = [];
 
-	socket.on("doc_open", (doctype, docname) => {
+	socket.on("doc_open", async (doctype, docname) => {
 		if (!is_document(doctype, docname)) return;
 
 		const room = viewers_room(doctype, docname);
-		const join = socket.rooms.has(room)
-			? Promise.resolve()
-			: socket.has_permission(doctype, String(docname)).then(() => socket.join(room));
-		join.then(() => {
-			const known = socket.presence_open_documents.some(
-				([dt, dn]) => dt === doctype && dn === docname
-			);
-			if (!known) socket.presence_open_documents.push([doctype, docname]);
-			return notify_doc_viewers(socket, doctype, docname);
-		});
+		if (!socket.rooms.has(room)) {
+			if (!(await may_view(socket, doctype, docname))) return;
+			socket.join(room);
+			socket.presence_open_documents.push([doctype, docname]);
+		}
+		await notify_doc_viewers(socket, doctype, docname);
 	});
 
 	socket.on("doc_close", (doctype, docname) => {
@@ -72,30 +69,42 @@ function presence_handlers(socket) {
 	});
 }
 
+// Whether this client may read the document. Also notes who the client is signed in as.
+async function may_view(socket, doctype, docname) {
+	try {
+		const [user, allowed] = await Promise.all([
+			socket.presence_user || web_server.user_of(socket),
+			web_server.can_read(socket, doctype, String(docname)),
+		]);
+		socket.presence_user = user;
+		return allowed;
+	} catch (err) {
+		warn("could not check who may view", doctype, docname, err);
+		return false;
+	}
+}
+
+function warn(what, doctype, docname, err) {
+	console.warn(`presence: ${what}`, JSON.stringify([doctype, docname]), err.message);
+}
+
 async function notify_doc_viewers(socket, doctype, docname) {
 	const room = viewers_room(doctype, docname);
 	const user_by_sid = new Map();
 	for (const sid of socket.nsp.adapter.rooms.get(room) || []) {
 		const peer = socket.nsp.sockets.get(sid);
-		if (peer && peer.user) user_by_sid.set(sid, peer.user);
+		if (peer?.presence_user) user_by_sid.set(sid, peer.presence_user);
 	}
 
 	const users = [...new Set(user_by_sid.values())];
 	// Same as Frappe: a lone viewer gets no update about themselves.
-	if (users.length === 1 && users[0] === socket.user) return;
+	if (users.length === 1 && users[0] === socket.presence_user) return;
 
 	let lists = {};
 	try {
-		const res = await socket.frappe_request(VIEWER_LISTS, {
-			doctype,
-			users: JSON.stringify(users),
-		});
-		if (!res.ok) throw new Error(`HTTP ${res.status}`);
-		lists = (await res.json()).message || {};
+		lists = await web_server.viewer_lists(socket, doctype, users);
 	} catch (err) {
-		const name = JSON.stringify([doctype, docname]);
-		const reason = err.cause?.message || err.message;
-		console.warn("presence: could not work out the viewers of", name, reason);
+		warn("could not work out the viewers of", doctype, docname, err);
 	}
 
 	for (const [sid, user] of user_by_sid) {

@@ -9,12 +9,13 @@
 // presence/tests/test_realtime_handlers.py checks the same things on the Python twin.
 // presence/tests/realtime_e2e.js runs the real servers.
 
-const { test, beforeEach } = require("node:test");
+const { test, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { format } = require("node:util");
 
 const presence_handlers = require("../../realtime/handlers.js");
+const web_server = require("../../realtime/web_server.js");
 
 const HIDDEN = "hidden@example.com";
 const ALICE = "alice@example.com";
@@ -28,6 +29,15 @@ function viewer_lists(doctype, users) {
 		users.map((viewer) => [viewer, users.filter((u) => u === viewer || !hidden(u))])
 	);
 }
+
+// The site's web server, as realtime/web_server.js answers for it.
+mock.method(web_server, "user_of", async (socket) => socket.signed_in_as);
+mock.method(web_server, "can_read", async () => true);
+mock.method(web_server, "viewer_lists", async ({ nsp }, doctype, users) => {
+	nsp.requests++;
+	if (nsp.web_server_down) throw new Error("no answer");
+	return viewer_lists(doctype, users);
+});
 
 class Namespace {
 	constructor() {
@@ -44,12 +54,12 @@ class Namespace {
 
 let next_id = 0;
 
-// A socket as Frappe hands it to an app: signed in, with Frappe's own helpers on it.
+// A socket as Frappe hands it to an app.
 class Socket {
 	constructor(nsp, user) {
 		this.id = `socket-${++next_id}`;
 		this.nsp = nsp;
-		this.user = user;
+		this.signed_in_as = user;
 		this.sent = [];
 		this.events = new EventEmitter();
 		this.rooms = new Set([this.id]);
@@ -71,16 +81,6 @@ class Socket {
 		this.rooms.delete(room);
 		this.nsp.adapter.rooms.get(room)?.delete(this.id);
 	}
-	async has_permission() {}
-	async frappe_request(path, args) {
-		this.nsp.requests++;
-		if (this.nsp.web_server_down) {
-			throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
-		}
-		const message = viewer_lists(args.doctype, JSON.parse(args.users));
-		return { ok: true, json: async () => ({ message }) };
-	}
-
 	// What the client does.
 	async send(event, ...args) {
 		this.events.emit(event, ...args);
@@ -155,6 +155,24 @@ test("the log quotes the document and says why", async (t) => {
 	assert.equal(warn.mock.callCount(), 1);
 	assert.equal(
 		format(...warn.mock.calls[0].arguments),
-		'presence: could not work out the viewers of ["ToDo","100%\\nnew"] connect ECONNREFUSED'
+		'presence: could not work out the viewers of ["ToDo","100%\\nnew"] no answer'
 	);
+});
+
+test("a client that may not read the document is not a viewer", async (t) => {
+	t.mock.method(web_server, "can_read", async (socket) => socket.signed_in_as !== BOB);
+	const [alice, bob] = [ALICE, BOB].map((user) => new Socket(nsp, user));
+	for (const socket of [alice, bob]) await socket.send("doc_open", "ToDo", "T-1");
+	assert.deepEqual([alice.viewers, bob.viewers], [[], []]);
+});
+
+test("nobody is a viewer until the web server says who they are", async (t) => {
+	const warn = t.mock.method(console, "warn", () => {});
+	t.mock.method(web_server, "user_of", async () => {
+		throw new Error("no answer");
+	});
+	const alice = new Socket(nsp, ALICE);
+	await alice.send("doc_open", "ToDo", "T-1");
+	assert.equal(nsp.adapter.rooms.size, 0);
+	assert.equal(warn.mock.callCount(), 1);
 });
