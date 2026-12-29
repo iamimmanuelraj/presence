@@ -20,6 +20,7 @@ rules can't be read, each viewer is sent only themselves: Presence fails closed.
 """
 
 import asyncio
+import json
 import logging
 
 from frappe.realtime import Socket, realtime
@@ -35,6 +36,13 @@ TAKEN_OVER = {
 	"doc_open": frappe_handlers.doc_open,
 	"doc_close": frappe_handlers.doc_close,
 }
+
+
+def viewers_room(doctype: str, docname: str) -> str:
+	"""The room that Presence keeps the viewers of a document in.
+
+	The key holds the DocType and the name as two separate values."""
+	return f"presence_viewers:{json.dumps([str(doctype), str(docname)])}"
 
 
 def take_over_frappe_viewer_events() -> None:
@@ -56,7 +64,7 @@ with realtime.importing_app(CORE_APP):
 		if APP not in socket.installed_apps:
 			return await frappe_handlers.doc_open(socket, doctype, docname)
 
-		room = frappe_handlers.open_doc_room(doctype, docname)
+		room = viewers_room(doctype, docname)
 		if socket.sid not in socket.participants(room):
 			if not await socket.has_permission(doctype, docname):
 				return
@@ -73,7 +81,7 @@ with realtime.importing_app(CORE_APP):
 		if APP not in socket.installed_apps:
 			return await frappe_handlers.doc_close(socket, doctype, docname)
 
-		await socket.leave(frappe_handlers.open_doc_room(doctype, docname))
+		await socket.leave(viewers_room(doctype, docname))
 		tracked = [pair for pair in socket.get(TRACKED_KEY, []) if pair != [doctype, docname]]
 		await socket.set(TRACKED_KEY, tracked)
 		await notify_doc_viewers(socket, doctype, docname)
@@ -90,7 +98,7 @@ async def notify_doc_viewers(socket: Socket, doctype: str, docname: str) -> None
 	if not (doctype and docname):
 		return
 
-	room = frappe_handlers.open_doc_room(doctype, docname)
+	room = viewers_room(doctype, docname)
 	user_by_sid = {}
 	for sid in socket.participants(room):
 		user = await socket.user_of(sid)
