@@ -3,6 +3,7 @@
 
 import frappe
 
+SETTINGS = "Presence Settings"
 ROLE = "Presence Test Role"
 AUDITOR_ROLE = "Presence Test Auditor"
 TRACKED_DOCTYPE = "Presence Test Note"
@@ -55,7 +56,7 @@ def make_doctype(name: str) -> str:
 
 def set_settings(**values) -> None:
 	"""Replace Presence Settings with ``values`` on top of everything switched off."""
-	doc = frappe.get_doc("Presence Settings")
+	doc = frappe.get_doc(SETTINGS)
 	doc.update(
 		{
 			"enabled": 0,
@@ -84,3 +85,25 @@ def set_settings(**values) -> None:
 			for field, value in given.items():
 				row.set(field, value)
 	doc.save(ignore_permissions=True)
+
+
+def keep_settings(test_case) -> None:
+	"""Put the site's own Presence Settings back when the class is done. Some tests commit."""
+	columns = {"Singles": "doctype"}  # table -> the column that says which settings a row is from
+	columns |= {df.options: "parent" for df in frappe.get_meta(SETTINGS).get_table_fields()}
+	kept = {}
+	for name, column in columns.items():
+		table = frappe.qb.DocType(name)
+		query = frappe.qb.from_(table).select("*").where(table[column] == SETTINGS)
+		kept[name] = query.run(as_dict=True)
+
+	def put_back():
+		frappe.db.rollback()
+		for name, column in columns.items():
+			frappe.db.delete(name, {column: SETTINGS})
+			for row in kept[name]:
+				frappe.qb.into(frappe.qb.DocType(name)).columns(*row).insert(*row.values()).run()
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		frappe.db.commit()  # nosemgrep: undoes what the tests committed
+
+	test_case.addClassCleanup(put_back)

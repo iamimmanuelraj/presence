@@ -124,6 +124,8 @@ Presence is meant to be relied on, so it is tested hard:
 - **Frappe's own handlers**: `presence/tests/test_frappe_handlers.py` fails when Frappe changes the realtime handlers that Presence stands in for, so that the change can be carried over.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
 
+Run the tests on a test site, not on one that people use: they make users, roles, DocTypes and documents. The Python tests put the site's Presence Settings back when they are done, and leave a site with data of the Ghost app alone. The end-to-end run leaves Presence switched off.
+
 ```bash
 bench --site test_site set-config allow_tests true
 bench --site test_site run-tests --app presence
