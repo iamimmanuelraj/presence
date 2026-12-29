@@ -66,7 +66,11 @@ test("the days are shown when a schedule or a user's own window uses them", () =
 
 test("the Users table offers portal users", () => {
 	const queries = {};
-	const frm = { set_query: (...args) => (queries[args[0]] = args.at(-1)) };
+	const frm = {
+		doc: {},
+		set_query: (...args) => (queries[args[0]] = args.at(-1)),
+		set_intro: () => {},
+	};
 	const handlers = {};
 	global.frappe = { ui: { form: { on: (doctype, events) => (handlers[doctype] = events) } } };
 	require("../presence/doctype/presence_settings/presence_settings.js");

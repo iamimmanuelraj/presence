@@ -106,6 +106,26 @@ class PresenceSettings(Document):
 				alert=True,
 			)
 
+	def onload(self):
+		"""Tell the form whether anyone is hidden now."""
+		if not self.enabled:
+			return
+		if not (self.hide_live_viewers or self.hide_view_history):
+			status = (_("Nobody is hidden, because no feature is switched on under What to Hide."), "orange")
+		elif self.doctype_scope == visibility.DOCTYPES_SELECTED and not self.doctypes:
+			# Every DocType in the list has been deleted.
+			status = (_("Nobody is hidden, because no DocType is listed under Where to Hide."), "orange")
+		else:
+			status = {
+				"active": (_("Presence is hiding users right now."), "green"),
+				"waiting": (
+					_("Nobody is hidden right now, because the schedule under When to Hide is not active."),
+					"blue",
+				),
+				"ended": (_("Nobody is hidden any more, because the date range has ended."), "orange"),
+			}[visibility.schedule_state(self)]
+		self.set_onload("status", status)
+
 	def validate_users(self):
 		if self.user_scope == visibility.USERS_EVERYONE:
 			return

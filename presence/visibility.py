@@ -187,6 +187,22 @@ def _seconds_to_next_change(settings, doctype: str | None, moment: datetime) -> 
 	return min(waits, default=None)
 
 
+def schedule_state(settings, at: datetime | str | None = None) -> str:
+	"""Whether the schedule hides anyone at the moment ``at``: "active", "waiting" or "ended"."""
+	moment = get_datetime(at) if at else now_datetime()
+	rows = settings.users if settings.user_scope == USERS_SELECTED else []
+	own_windows = [row for row in rows if row.own_window]
+	follows_schedule = not rows or len(own_windows) < len(rows)
+
+	if follows_schedule and _in_schedule(settings, moment):
+		return "active"
+	days = _weekdays(settings)
+	if any(_in_daily_window(moment, row.from_time, row.to_time, days) for row in own_windows):
+		return "active"
+	end = to_system_time(settings.to_datetime) if settings.schedule == SCHEDULE_RANGE else None
+	return "ended" if end and moment >= end and not own_windows else "waiting"
+
+
 def _doctype_in_scope(settings, doctype: str | None) -> bool:
 	scope = settings.doctype_scope or DOCTYPES_ALL
 	if scope == DOCTYPES_ALL:

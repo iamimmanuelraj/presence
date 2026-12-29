@@ -5,6 +5,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import frappe
+from frappe.desk.form.load import run_onload
 from frappe.desk.search import search_link
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
@@ -218,6 +219,41 @@ class TestPresenceSettings(IntegrationTestCase):
 		for at, want in (("2026-01-01 14:29:59", True), ("2026-01-01 14:30:00", False)):
 			got = v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at=at, settings=settings)
 			self.assertEqual(got, want, at)
+
+	def test_the_form_says_whether_anyone_is_hidden_now(self):
+		"""On Wednesday 14 January 2026 at 10:30."""
+		on = {"enabled": 1, "hide_live_viewers": 1}
+		daily = {**on, "schedule": v.SCHEDULE_DAILY, "from_time": "09:00:00", "to_time": "17:00:00"}
+		span = {**on, "schedule": v.SCHEDULE_RANGE}
+		window = {"user": USER, "own_window": 1, "from_time": "13:00:00", "to_time": "14:00:00"}
+		selected = {"user_scope": v.USERS_SELECTED, "users": [window]}
+		for want, values in (
+			(None, {}),
+			("no feature", {"enabled": 1}),
+			("right now.", on),
+			("hiding users", daily),
+			("When to Hide", {**daily, "wednesday": 0}),
+			("When to Hide", {**span, "from_datetime": "2026-01-15 00:00:00"}),
+			("has ended", {**span, "to_datetime": "2026-01-14 10:00:00"}),
+			("When to Hide", {**span, "to_datetime": "2026-01-14 10:00:00", **selected}),
+			("When to Hide", {**on, **selected}),
+			("hiding users", {**on, **selected, "users": [window, {"user": "Administrator"}]}),
+		):
+			with self.subTest(values), self.freeze_time("2026-01-14 10:30:00"):
+				set_settings(**values)
+				doc = frappe.get_doc("Presence Settings")
+				run_onload(doc)
+				status = doc.get_onload().get("status")
+				self.assertIn(want, status[0]) if want else self.assertIsNone(status)
+
+	def test_the_form_says_when_every_listed_doctype_is_gone(self):
+		gone = make_doctype("Presence Test Deleted")
+		doctypes = [{"document_type": gone}]
+		set_settings(enabled=1, hide_live_viewers=1, doctype_scope=v.DOCTYPES_SELECTED, doctypes=doctypes)
+		frappe.db.delete("DocType", {"name": gone})
+		doc = frappe.get_doc("Presence Settings")
+		run_onload(doc)
+		self.assertIn("no DocType is listed", doc.get_onload("status")[0])
 
 	def test_portal_users_are_offered(self):
 		"""The filters are the ones that presence_settings.js sets."""
