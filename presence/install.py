@@ -142,10 +142,15 @@ def copy_v0(settings, ghost: dict) -> bool:
 		for doctype, field, link in OLD_TABLES
 	)
 
-	if cint(ghost.get("hide_document_viewers_globally")):
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
-	elif doctypes:
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
+	hide_everyone = cint(ghost.get("hide_document_viewers_globally"))
+	if not (hide_everyone or doctypes or users):
+		return False
+
+	reset(settings)
+	settings.update({"enabled": 1, "hide_live_viewers": 1})
+	if hide_everyone:
+		return True
+	if doctypes:
 		settings.doctype_scope = (
 			"All DocTypes Except Selected"
 			if cint(ghost.get("invert_doctype_list_selection"))
@@ -157,17 +162,23 @@ def copy_v0(settings, ghost: dict) -> bool:
 				"Presence: Ghost 0.x hid everyone on some DocTypes and some users everywhere. "
 				"Only the DocType rule was carried over; review Presence Settings."
 			)
-	elif users:
-		settings.update({"enabled": 1, "hide_live_viewers": 1})
+	else:
 		settings.user_scope = (
 			"Everyone Except Selected Users"
 			if cint(ghost.get("invert_users_list_selection"))
 			else "Selected Users"
 		)
 		settings.set("users", [{"user": name} for name in users])
-	else:
-		return False
 	return True
+
+
+def reset(settings) -> None:
+	"""Put every rule back to its default, so that none is left to combine with Ghost's."""
+	for df in settings.meta.fields:
+		if df.fieldtype in frappe.model.table_fields:
+			settings.set(df.fieldname, [])
+		elif df.fieldtype not in frappe.model.no_value_fields:
+			settings.set(df.fieldname, df.default)
 
 
 def typed(fieldtype: str, value):
