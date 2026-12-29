@@ -130,16 +130,9 @@ class TestPresenceSettings(IntegrationTestCase):
 		set_settings(enabled=1, user_scope=v.USERS_SELECTED, users=[row])
 
 	def test_row_window_needs_both_times(self):
-		# Checked on the controller directly: on save Frappe v15 fills an empty Time field
-		# in a new row with the current time, so the gap can only come from an import.
-		doc = frappe.get_doc("Presence Settings")
-		doc.enabled = 1
-		doc.user_scope = v.USERS_SELECTED
-		doc.set("users", [])
-		doc.append("users", {"user": USER, "own_window": 1, "from_time": "09:00:00"})
-		doc.users[0].to_time = None
-		with self.assertRaises(frappe.ValidationError):
-			doc.run_method("validate")
+		row = {"user": USER, "own_window": 1, "from_time": "09:00:00", "to_time": "10:00:00"}
+		for missing in ("from_time", "to_time"):
+			self.assertRejected(user_scope=v.USERS_SELECTED, users=[{**row, missing: None}])
 
 	def test_a_window_can_start_or_end_at_midnight(self):
 		"""MariaDB returns midnight as a zero duration, so load and save it again."""

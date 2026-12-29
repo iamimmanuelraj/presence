@@ -206,11 +206,9 @@ class TestViewHistoryOverHTTP(FrappeAPITestCase):
 		)
 		self.assertEqual([r["viewed_by"] for r in res.json["message"]], [VISIBLE])
 
-		# Signed in by cookie: Frappe v15's get_count passes unknown arguments on.
 		res = self.get(
 			self.method("frappe.client.get_count"),
-			{"doctype": "View Log", "filters": filters},
-			headers={"Cookie": f"sid={sid}"},
+			{"sid": sid, "doctype": "View Log", "filters": filters},
 		)
 		self.assertEqual(res.json.get("message"), 1, res.json)
 
