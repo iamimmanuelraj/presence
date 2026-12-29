@@ -143,7 +143,18 @@ CI runs all of this on every pull request, plus the Frappe Marketplace's own Sem
 Presence supports Frappe v16. Releases are made from the `version-16` branch and numbered 16.x. The version lives in `presence/__init__.py`, and it is what `bench version` and the installed apps list show.
 
 1. Optionally add notes in `.github/release-notes/v<version>.md` on `develop`. Without them, the notes are generated from the commits.
-2. In the Actions tab, open **Release**, press **Run workflow**, pick the branch and the version: **patch** (16.0.0 to 16.0.1), **minor** (16.0.0 to 16.1.0), **keep** to release the version already set, or an exact version. Keep **latest** ticked. Tick **dry run** to see what would happen without changing anything.
+2. Bring the new code to `version-16`. The workflow does not do this, and a fix that is only on `develop` is not in the release. Merge `develop` in a branch, without the parts that only `develop` has:
+
+	```bash
+	git fetch origin
+	git switch -c release/<version> origin/version-16
+	git merge --no-ff --no-commit origin/develop
+	git rm -rf --ignore-unmatch docs/videos .github/release-notes .github/scripts .github/workflows/release.yml
+	```
+
+	The merge can stop with conflicts in `README.md` and in the removed files. That is expected. In `README.md`, take the version from `develop` without this section. Commit, open a pull request into `version-16` and merge it with a merge commit.
+3. In the Actions tab, open **Release**, press **Run workflow**, pick the branch and the version: **patch** (16.0.0 to 16.0.1), **minor** (16.0.0 to 16.1.0), **keep** to release the version already set, or an exact version. Keep **latest** ticked. Tick **dry run** to see what would happen without changing anything.
+4. Tell the marketplaces about the new version, as [marketplace/README.md](marketplace/README.md) describes.
 
 The workflow commits the new version to the release branch (and to `develop`, which carries the same code), tags that commit and publishes the GitHub release, so the app, the tag and the release always show the same version. It stops if that version was already released.
 
