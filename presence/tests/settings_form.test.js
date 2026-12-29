@@ -63,3 +63,13 @@ test("the days are shown when a schedule or a user's own window uses them", () =
 		}
 	}
 });
+
+test("the Users table offers portal users", () => {
+	const queries = {};
+	const frm = { set_query: (...args) => (queries[args[0]] = args.at(-1)) };
+	const handlers = {};
+	global.frappe = { ui: { form: { on: (doctype, events) => (handlers[doctype] = events) } } };
+	require("../presence/doctype/presence_settings/presence_settings.js");
+	handlers["Presence Settings"].refresh(frm);
+	assert.equal(queries.user().filters.ignore_user_type, 1);
+});

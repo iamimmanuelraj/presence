@@ -3,7 +3,8 @@
 
 frappe.ui.form.on("Presence Settings", {
 	refresh(frm) {
-		frm.set_query("user", "users", () => ({ filters: { enabled: 1 } }));
+		// Portal users can be hidden too. Without ignore_user_type, Frappe leaves them out.
+		frm.set_query("user", "users", () => ({ filters: { enabled: 1, ignore_user_type: 1 } }));
 		frm.set_query("doctypes", () => ({
 			filters: { istable: 0, issingle: 0 },
 		}));
