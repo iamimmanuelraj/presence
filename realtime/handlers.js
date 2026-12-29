@@ -23,6 +23,12 @@ const TAKEN_OVER = ["doc_open", "doc_close"];
 const viewers_room = (doctype, docname) =>
 	"presence_viewers:" + JSON.stringify([String(doctype), String(docname)]);
 
+// Whether these can name a document. The length is only a guard against huge values.
+const MAX_LENGTH = 1000;
+const is_text = (value) => typeof value === "string" && value && value.length <= MAX_LENGTH;
+const is_document = (doctype, docname) =>
+	is_text(doctype) && (is_text(docname) || Number.isSafeInteger(docname));
+
 function presence_handlers(socket) {
 	for (const event of TAKEN_OVER) socket.removeAllListeners(event);
 
@@ -31,10 +37,12 @@ function presence_handlers(socket) {
 	socket.presence_open_documents = [];
 
 	socket.on("doc_open", (doctype, docname) => {
+		if (!is_document(doctype, docname)) return;
+
 		const room = viewers_room(doctype, docname);
 		const join = socket.rooms.has(room)
 			? Promise.resolve()
-			: socket.has_permission(doctype, docname).then(() => socket.join(room));
+			: socket.has_permission(doctype, String(docname)).then(() => socket.join(room));
 		join.then(() => {
 			const known = socket.presence_open_documents.some(
 				([dt, dn]) => dt === doctype && dn === docname
@@ -45,7 +53,12 @@ function presence_handlers(socket) {
 	});
 
 	socket.on("doc_close", (doctype, docname) => {
-		socket.leave(viewers_room(doctype, docname));
+		if (!is_document(doctype, docname)) return;
+
+		const room = viewers_room(doctype, docname);
+		// Nothing changes for anyone when this client did not have the document open.
+		if (!socket.rooms.has(room)) return;
+		socket.leave(room);
 		socket.presence_open_documents = socket.presence_open_documents.filter(
 			([dt, dn]) => !(dt === doctype && dn === docname)
 		);
@@ -60,8 +73,6 @@ function presence_handlers(socket) {
 }
 
 async function notify_doc_viewers(socket, doctype, docname) {
-	if (!(doctype && docname)) return;
-
 	const room = viewers_room(doctype, docname);
 	const user_by_sid = new Map();
 	for (const sid of socket.nsp.adapter.rooms.get(room) || []) {
@@ -82,7 +93,9 @@ async function notify_doc_viewers(socket, doctype, docname) {
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		lists = (await res.json()).message || {};
 	} catch (err) {
-		console.warn(`presence: could not work out viewers for ${doctype} ${docname}`, err);
+		const name = JSON.stringify([doctype, docname]);
+		const reason = err.cause?.message || err.message;
+		console.warn("presence: could not work out the viewers of", name, reason);
 	}
 
 	for (const [sid, user] of user_by_sid) {
