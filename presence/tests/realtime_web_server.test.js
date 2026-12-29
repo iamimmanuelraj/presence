@@ -42,8 +42,9 @@ let folder, server, main, answer;
 const calls = [];
 
 before(async () => {
-	server = http.createServer((req, res) => {
-		calls.push({ url: req.url, headers: req.headers });
+	server = http.createServer(async (req, res) => {
+		const body = Buffer.concat(await req.toArray()).toString();
+		calls.push({ url: req.url, headers: req.headers, body });
 		const [status, message] = answer(req);
 		res.writeHead(status, { "Content-Type": "application/json" });
 		res.end(JSON.stringify({ message }));
@@ -106,4 +107,16 @@ test("a refusal is an answer, and a failure is not", async () => {
 	answer = () => [502];
 	await assert.rejects(web_server.user_of(socket), /HTTP 502/);
 	await assert.rejects(web_server.can_read(socket, "ToDo", "T-1"), /HTTP 502/);
+});
+
+test("any number of viewers fits", async () => {
+	answer = () => [200, { lists: {}, change_in: null }];
+	const users = Array.from(
+		{ length: 1000 },
+		(_, i) => `someone.with.a.long.name.${i}@example.com`
+	);
+	calls.length = 0;
+	await web_server.viewer_lists("erp.example.com", "ToDo", users);
+	assert.equal(calls[0].url, "/api/method/presence.api.realtime.viewer_lists");
+	assert.deepEqual(JSON.parse(calls[0].body), { doctype: "ToDo", users });
 });

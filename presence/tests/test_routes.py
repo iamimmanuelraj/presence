@@ -301,8 +301,8 @@ class TestRealtimeEndpoint(FrappeAPITestCase):
 
 	def call(self, secret):
 		headers = {SECRET_HEADER: secret} if secret else {}
-		params = {"doctype": TRACKED_DOCTYPE, "users": frappe.as_json([HIDDEN, VISIBLE])}
-		return self.get(self.method("presence.api.realtime.viewer_lists"), params, headers=headers)
+		body = {"doctype": TRACKED_DOCTYPE, "users": [HIDDEN, VISIBLE]}
+		return self.post(self.method("presence.api.realtime.viewer_lists"), body, headers=headers)
 
 	def test_needs_the_shared_secret(self):
 		self.assertEqual(self.call(None).status_code, 403)
