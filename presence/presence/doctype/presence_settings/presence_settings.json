@@ -113,7 +113,7 @@
   },
   {
    "depends_on": "enabled",
-   "description": "Times use the system time zone set in System Settings.",
+   "description": "Days and times of day use the system time zone set in System Settings. The From and To of a date range are shown in your own time zone.",
    "fieldname": "schedule_section",
    "fieldtype": "Section Break",
    "label": "When to Hide"
@@ -231,7 +231,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 17:12:30.159836",
+ "modified": "2026-12-29 17:13:38.658829",
  "modified_by": "Administrator",
  "module": "Presence",
  "name": "Presence Settings",
