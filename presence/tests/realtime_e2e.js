@@ -397,6 +397,12 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 			if (leaked.length)
 				problems.push(`${to} was sent ${JSON.stringify(leaked)} at some point`);
 		}
+		// Someone with nobody else to see gets the answer to their own doc_open and no more.
+		for (const user of EVERYONE) {
+			const count = wire.filter(({ to }) => to === user).length;
+			if (expected[user].length === 1 && count !== 1)
+				problems.push(`${user} was sent ${count} updates with nobody else to see`);
+		}
 		// Bob leaves: the others are told, and still see no hidden names.
 		sockets[BOB].emit("doc_close", "Note", note);
 		await sleep(700);
@@ -413,6 +419,11 @@ const plus = (d, minutes) => new Date(d.getTime() + minutes * 60000);
 				);
 			}
 		}
+		// Carol closes her tab: Alice is alone.
+		sockets[CAROL].close();
+		await sleep(500);
+		if (sockets[ALICE].last?.join() !== ALICE)
+			problems.push(`after Carol's tab closed, Alice saw ${sockets[ALICE].last}`);
 		for (const s of Object.values(sockets)) s.close();
 		await sleep(300);
 		if (problems.length) {

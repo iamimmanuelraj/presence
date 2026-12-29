@@ -7,6 +7,8 @@ They run on stand-ins for the server's sockets. realtime_handlers.test.js checks
 same things on the Node twin, and realtime_e2e.js runs the real servers."""
 
 import asyncio
+import json
+import threading
 from unittest.mock import patch
 
 from frappe.tests import UnitTestCase
@@ -25,19 +27,6 @@ def visible_viewers(site, user, doctype, users):
 	return {viewer: [u for u in users if u == viewer or u not in hidden] for viewer in users}
 
 
-class Server:
-	"""The rooms and clients of one site."""
-
-	def __init__(self):
-		self.rooms: dict[str, list[str]] = {}
-		self.sockets: dict[str, Socket] = {}
-
-	def connect(self, user: str) -> Socket:
-		socket = Socket(self, f"socket-{len(self.sockets)}", user)
-		self.sockets[socket.sid] = socket
-		return socket
-
-
 class Socket:
 	"""The part of frappe.realtime.Socket that the handlers use."""
 
@@ -45,20 +34,21 @@ class Socket:
 	namespace = "/test_site"
 	installed_apps = ("frappe", "presence")
 
-	def __init__(self, server: Server, sid: str, user: str):
-		self.server, self.sid, self.user = server, sid, user
+	def __init__(self, user: str):
+		self.user = user
+		self.sid = f"socket-{id(self)}"
+		self.sent = []
 		self.data = {}
-		self.viewers = []
 
-	async def join(self, room):
-		self.server.rooms.setdefault(room, []).append(self.sid)
+	@property
+	def viewers(self):
+		return [data["users"] for data in self.sent]
 
-	async def leave(self, room):
-		if self.sid in self.participants(room):
-			self.server.rooms[room].remove(self.sid)
+	async def emit(self, event, data):
+		self.sent.append(data)
 
-	async def emit(self, event, data=None, room=None):
-		self.server.sockets[room or self.sid].viewers.append(data["users"])
+	async def has_permission(self, doctype, name=None):
+		return True
 
 	def get(self, key, default=None):
 		return self.data.get(key, default)
@@ -66,23 +56,14 @@ class Socket:
 	async def set(self, key, value):
 		self.data[key] = value
 
-	def participants(self, room):
-		return list(self.server.rooms.get(room, []))
-
-	async def user_of(self, sid):
-		return self.server.sockets[sid].user
-
-	async def has_permission(self, doctype, name=None):
-		return True
-
 
 class TestRealtimeHandlers(UnitTestCase):
 	def setUp(self):
-		self.server = Server()
+		handlers.open_documents.clear()
 		self.enterContext(patch.object(handlers, "_visible_viewers", visible_viewers))
 
 	def test_viewers_see_each_other_without_hidden_users(self):
-		alice, bob, hidden = (self.server.connect(user) for user in (ALICE, BOB, HIDDEN))
+		alice, bob, hidden = (Socket(user) for user in (ALICE, BOB, HIDDEN))
 
 		async def run():
 			for socket in (alice, bob, hidden):
@@ -92,15 +73,96 @@ class TestRealtimeHandlers(UnitTestCase):
 		self.assertEqual(alice.viewers[-1], [ALICE, BOB])
 		self.assertEqual(hidden.viewers[-1], [ALICE, BOB, HIDDEN])
 
-	def test_every_document_has_a_room_of_its_own(self):
-		room = handlers.viewers_room
-		self.assertEqual(room("ToDo", "T-1"), room("ToDo", "T-1"))
-		self.assertEqual(room("ToDo", 7), room("ToDo", "7"))
-		self.assertNotEqual(room("ToDo", "T-1"), room("ToDo", "T-2"))
-		self.assertTrue(room("ToDo", "2026/1").endswith('["ToDo", "2026/1"]'))
+	def test_viewers_are_told_when_someone_leaves(self):
+		alice, bob, carol = (Socket(user) for user in (ALICE, BOB, "carol@example.com"))
+
+		async def run():
+			for socket in (alice, bob, carol):
+				await handlers.doc_open(socket, "ToDo", "T-1")
+			await handlers.on_disconnect(carol)
+			self.assertEqual(alice.viewers[-1], [ALICE, BOB])
+			await handlers.doc_close(bob, "ToDo", "T-1")
+			self.assertEqual(alice.viewers[-1], [ALICE])
+			await handlers.on_disconnect(alice)
+
+		asyncio.run(run())
+		self.assertEqual(handlers.open_documents, {})
+
+	def test_a_client_that_is_gone_does_not_become_a_viewer(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+
+		async def run():
+			await handlers.doc_open(alice, "ToDo", "T-1")
+			await handlers.on_disconnect(bob)
+			await handlers.doc_open(bob, "ToDo", "T-1")
+
+		asyncio.run(run())
+		self.assertEqual(alice.viewers, [[ALICE]])
+
+	def test_a_client_that_goes_leaves_all_its_documents_at_once(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+		documents = [("ToDo", f"T-{i}") for i in range(3)]
+		waiting = threading.Barrier(len(documents), timeout=5)
+
+		def together(*args):
+			waiting.wait()
+			return visible_viewers(*args)
+
+		async def run():
+			for socket in (alice, bob):
+				for document in documents:
+					await handlers.doc_open(socket, *document)
+			with patch.object(handlers, "_visible_viewers", together):
+				await handlers.on_disconnect(bob)
+
+		asyncio.run(run())
+		self.assertEqual(alice.viewers[-3:], [[ALICE]] * 3)
+
+	def test_a_client_that_opens_a_document_always_gets_one_answer(self):
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
+
+		async def run():
+			await handlers.doc_open(alice, "ToDo", "T-1")
+			self.assertEqual(alice.viewers, [[ALICE]])
+			# Desk opens the document again on every refresh.
+			for socket in (bob, bob):
+				await handlers.doc_open(socket, "ToDo", "T-1")
+
+		asyncio.run(run())
+		self.assertEqual(bob.viewers, [[ALICE, BOB], [ALICE, BOB]])
+		self.assertEqual(alice.viewers, [[ALICE], [ALICE, BOB]])
+
+	def test_a_hidden_user_makes_no_difference_to_what_others_are_sent(self):
+		async def visit(hidden_too):
+			handlers.open_documents.clear()
+			alice, bob, hidden = (Socket(user) for user in (ALICE, BOB, HIDDEN))
+
+			async def hidden_does(handler, *args):
+				if hidden_too:
+					await handler(hidden, *args)
+
+			slip = (HIDDEN_ON, "S-1")
+			await handlers.doc_open(alice, *slip)
+			await hidden_does(handlers.doc_open, *slip)
+			await handlers.doc_open(alice, *slip)
+			await hidden_does(handlers.doc_close, *slip)
+			await handlers.doc_open(bob, *slip)
+			await hidden_does(handlers.doc_open, *slip)
+			await handlers.doc_close(bob, *slip)
+			await hidden_does(handlers.on_disconnect)
+			return alice.sent, bob.sent
+
+		self.assertEqual(asyncio.run(visit(True)), asyncio.run(visit(False)))
+
+	def test_every_document_has_a_key_of_its_own(self):
+		key = handlers.document_key
+		self.assertEqual(key("ToDo", "T-1"), key("ToDo", "T-1"))
+		self.assertEqual(key("ToDo", 7), key("ToDo", "7"))
+		self.assertNotEqual(key("ToDo", "T-1"), key("ToDo", "T-2"))
+		self.assertEqual(json.loads(key("ToDo", "2026/1")), ["ToDo", "2026/1"])
 
 	def test_closing_a_document_that_was_not_open_does_nothing(self):
-		alice, bob, carol = (self.server.connect(user) for user in (ALICE, BOB, "carol@example.com"))
+		alice, bob, carol = (Socket(user) for user in (ALICE, BOB, "carol@example.com"))
 
 		async def run():
 			for socket in (alice, bob):
@@ -112,7 +174,7 @@ class TestRealtimeHandlers(UnitTestCase):
 		asyncio.run(run())
 
 	def test_events_that_do_not_name_a_document_are_ignored(self):
-		alice = self.server.connect(ALICE)
+		alice = Socket(ALICE)
 
 		async def run():
 			for args in (
@@ -128,15 +190,15 @@ class TestRealtimeHandlers(UnitTestCase):
 			):
 				await handlers.doc_open(alice, *args)
 				await handlers.doc_close(alice, *args)
-			self.assertEqual(self.server.rooms, {})
+			self.assertEqual(alice.sent, [])
 			for docname in (7, "\U0001f600" * 140):
 				await handlers.doc_open(alice, "ToDo", docname)
-			self.assertEqual(len(self.server.rooms), 2)
+			self.assertEqual(len(alice.sent), 2)
 
 		asyncio.run(run())
 
 	def test_the_log_quotes_the_document(self):
-		alice, bob = (self.server.connect(user) for user in (ALICE, BOB))
+		alice, bob = (Socket(user) for user in (ALICE, BOB))
 
 		async def run():
 			await handlers.doc_open(alice, "ToDo", "100%\nnew")

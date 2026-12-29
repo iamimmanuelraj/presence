@@ -19,10 +19,13 @@ const web_server = require("./web_server");
 
 const TAKEN_OVER = ["doc_open", "doc_close"];
 
-// Presence keeps the viewers of each document in a room of its own. The key holds the DocType
-// and the name as two separate values.
-const viewers_room = (doctype, docname) =>
-	"presence_viewers:" + JSON.stringify([String(doctype), String(docname)]);
+// The key of a document. It holds the DocType and the name as two separate values.
+const document_key = (doctype, docname) => JSON.stringify([String(doctype), String(docname)]);
+
+// The documents that are open now: namespace -> key -> { viewers }. "viewers" maps each socket
+// to { doctype, docname, seen }: the document as that client named it, and the viewer list it
+// was last sent.
+const open_documents = new WeakMap();
 
 // Whether these can name a document. The length is only a guard against huge values.
 const MAX_LENGTH = 1000;
@@ -33,40 +36,48 @@ const is_document = (doctype, docname) =>
 function presence_handlers(socket) {
 	for (const event of TAKEN_OVER) socket.removeAllListeners(event);
 
-	// Kept apart from Frappe's socket.subscribed_documents, so Frappe's own
-	// disconnect listener has nothing to announce.
-	socket.presence_open_documents = [];
+	// The keys of the documents this client has open.
+	socket.presence_open_documents = new Set();
 
 	socket.on("doc_open", async (doctype, docname) => {
 		if (!is_document(doctype, docname)) return;
 
-		const room = viewers_room(doctype, docname);
-		if (!socket.rooms.has(room)) {
+		const key = document_key(doctype, docname);
+		if (!socket.presence_open_documents.has(key)) {
 			if (!(await may_view(socket, doctype, docname))) return;
-			socket.join(room);
-			socket.presence_open_documents.push([doctype, docname]);
+			socket.presence_open_documents.add(key);
 		}
-		await notify_doc_viewers(socket, doctype, docname);
+		await open(socket, key, { doctype, docname, seen: null });
 	});
 
-	socket.on("doc_close", (doctype, docname) => {
+	socket.on("doc_close", async (doctype, docname) => {
 		if (!is_document(doctype, docname)) return;
 
-		const room = viewers_room(doctype, docname);
+		const key = document_key(doctype, docname);
 		// Nothing changes for anyone when this client did not have the document open.
-		if (!socket.rooms.has(room)) return;
-		socket.leave(room);
-		socket.presence_open_documents = socket.presence_open_documents.filter(
-			([dt, dn]) => !(dt === doctype && dn === docname)
-		);
-		notify_doc_viewers(socket, doctype, docname);
+		if (socket.presence_open_documents.delete(key)) await close(socket, key);
 	});
 
 	socket.on("disconnect", () => {
-		for (const [doctype, docname] of socket.presence_open_documents) {
-			notify_doc_viewers(socket, doctype, docname);
-		}
+		for (const key of socket.presence_open_documents) close(socket, key);
 	});
+}
+
+function open(socket, key, viewer) {
+	if (!open_documents.has(socket.nsp)) open_documents.set(socket.nsp, new Map());
+	const documents = open_documents.get(socket.nsp);
+	if (!documents.has(key)) documents.set(key, { viewers: new Map() });
+	const document = documents.get(key);
+	document.viewers.set(socket, viewer);
+	return update_viewers(document);
+}
+
+async function close(socket, key) {
+	const documents = open_documents.get(socket.nsp);
+	const document = documents.get(key);
+	document.viewers.delete(socket);
+	if (document.viewers.size) await update_viewers(document);
+	else documents.delete(key);
 }
 
 // Whether this client may read the document. Also notes who the client is signed in as.
@@ -88,18 +99,16 @@ function warn(what, doctype, docname, err) {
 	console.warn(`presence: ${what}`, JSON.stringify([doctype, docname]), err.message);
 }
 
-async function notify_doc_viewers(socket, doctype, docname) {
-	const room = viewers_room(doctype, docname);
-	const user_by_sid = new Map();
-	for (const sid of socket.nsp.adapter.rooms.get(room) || []) {
-		const peer = socket.nsp.sockets.get(sid);
-		if (peer?.presence_user) user_by_sid.set(sid, peer.presence_user);
-	}
+const same_users = (a, b) => a.length === b.length && a.every((user) => b.includes(user));
 
-	const users = [...new Set(user_by_sid.values())];
-	// Same as Frappe: a lone viewer gets no update about themselves.
-	if (users.length === 1 && users[0] === socket.presence_user) return;
-
+// Tells the viewers of a document who else is viewing it.
+//
+// A client that opens a document always gets one answer. After that it is only told when its
+// own list changes, whoever comes or goes.
+async function update_viewers({ viewers }) {
+	const asked = [...viewers];
+	const [[socket, { doctype, docname }]] = asked;
+	const users = [...new Set(asked.map(([socket]) => socket.presence_user))];
 	let lists = {};
 	try {
 		lists = await web_server.viewer_lists(socket, doctype, users);
@@ -107,14 +116,17 @@ async function notify_doc_viewers(socket, doctype, docname) {
 		warn("could not work out the viewers of", doctype, docname, err);
 	}
 
-	for (const [sid, user] of user_by_sid) {
-		socket.nsp.to(sid).emit("doc_viewers", {
-			doctype,
-			docname,
-			users: Array.isArray(lists[user]) ? lists[user] : [user],
-		});
+	for (const [socket, viewer] of asked) {
+		if (viewers.get(socket) !== viewer) continue; // closed or opened again in the meantime
+
+		const user = socket.presence_user;
+		const list = Array.isArray(lists[user]) ? lists[user] : [user];
+		if (viewer.seen && same_users(list, viewer.seen)) continue;
+		viewer.seen = list;
+		const { doctype, docname } = viewer;
+		socket.emit("doc_viewers", { doctype, docname, users: list });
 	}
 }
 
 module.exports = presence_handlers;
-module.exports.viewers_room = viewers_room;
+module.exports.document_key = document_key;

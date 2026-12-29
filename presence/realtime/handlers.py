@@ -22,6 +22,7 @@ rules can't be read, each viewer is sent only themselves: Presence fails closed.
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 
 from frappe.realtime import Socket, realtime
 from frappe.realtime import handlers as frappe_handlers
@@ -31,18 +32,35 @@ from frappe.realtime.registry import CORE_APP
 logger = logging.getLogger("presence.realtime")
 
 APP = "presence"
-TRACKED_KEY = "presence_open_documents"
+LEFT = "presence_left"  # set on a socket that has disconnected
 TAKEN_OVER = {
 	"doc_open": frappe_handlers.doc_open,
 	"doc_close": frappe_handlers.doc_close,
 }
 
 
-def viewers_room(doctype: str, docname: str) -> str:
-	"""The room that Presence keeps the viewers of a document in.
+@dataclass
+class Viewer:
+	"""A client that has a document open."""
 
-	The key holds the DocType and the name as two separate values."""
-	return f"presence_viewers:{json.dumps([str(doctype), str(docname)])}"
+	socket: Socket
+	doctype: str
+	docname: str  # as this client named it
+	seen: list[str] | None = None  # the viewer list it was last sent
+
+
+@dataclass
+class OpenDocument:
+	viewers: dict[str, Viewer] = field(default_factory=dict)  # client -> viewer
+
+
+# The documents that are open now: (namespace, document key) -> document
+open_documents: dict[tuple[str, str], OpenDocument] = {}
+
+
+def document_key(doctype: str, docname: str) -> str:
+	"""The key of a document. It holds the DocType and the name as two separate values."""
+	return json.dumps([str(doctype), str(docname)])
 
 
 # The length is only a guard against huge values.
@@ -80,17 +98,15 @@ with realtime.importing_app(CORE_APP):
 			return
 
 		doctype, docname = args
-		room = viewers_room(doctype, docname)
-		if socket.sid not in socket.participants(room):
-			if not await socket.has_permission(doctype, str(docname)):
+		key = (socket.namespace, document_key(doctype, docname))
+		if key not in open_documents or socket.sid not in open_documents[key].viewers:
+			allowed = await socket.has_permission(doctype, str(docname))
+			# The client can be gone by now, and its events can also run after its disconnect.
+			if not allowed or socket.get(LEFT):
 				return
-			await socket.join(room)
-
-		tracked = list(socket.get(TRACKED_KEY, []))
-		if [doctype, docname] not in tracked:
-			tracked.append([doctype, docname])
-			await socket.set(TRACKED_KEY, tracked)
-		await notify_doc_viewers(socket, doctype, docname)
+		document = open_documents.setdefault(key, OpenDocument())
+		document.viewers[socket.sid] = Viewer(socket, doctype, docname)
+		await update_viewers(document)
 
 	@realtime.on("doc_close", allow_guest=True)
 	async def doc_close(socket: Socket, *args) -> None:
@@ -99,48 +115,52 @@ with realtime.importing_app(CORE_APP):
 		if not is_document(args):
 			return
 
-		doctype, docname = args
-		room = viewers_room(doctype, docname)
-		# Nothing changes for anyone when this client did not have the document open.
-		if socket.sid not in socket.participants(room):
-			return
-		await socket.leave(room)
-		tracked = [pair for pair in socket.get(TRACKED_KEY, []) if pair != [doctype, docname]]
-		await socket.set(TRACKED_KEY, tracked)
-		await notify_doc_viewers(socket, doctype, docname)
+		await close(socket, (socket.namespace, document_key(*args)))
 
 
 @realtime.on("disconnect", allow_guest=True)
 async def on_disconnect(socket: Socket) -> None:
-	for doctype, docname in socket.get(TRACKED_KEY, []):
-		await notify_doc_viewers(socket, doctype, docname)
+	await socket.set(LEFT, True)
+	keys = [key for key, document in open_documents.items() if socket.sid in document.viewers]
+	await asyncio.gather(*(close(socket, key) for key in keys))
 
 
-async def notify_doc_viewers(socket: Socket, doctype: str, docname: str) -> None:
-	"""Send each socket in the open-doc room the viewers it may see."""
-	room = viewers_room(doctype, docname)
-	user_by_sid = {}
-	for sid in socket.participants(room):
-		user = await socket.user_of(sid)
-		if user:
-			user_by_sid[sid] = user
-
-	users = list(dict.fromkeys(user_by_sid.values()))
-	# Same as Frappe: a lone viewer gets no update about themselves.
-	if len(users) == 1 and users[0] == socket.user:
+async def close(socket: Socket, key: tuple[str, str]) -> None:
+	document = open_documents.get(key)
+	# Nothing changes for anyone when this client did not have the document open.
+	if not document or not document.viewers.pop(socket.sid, None):
 		return
+	if document.viewers:
+		await update_viewers(document)
+	else:
+		del open_documents[key]
 
+
+async def update_viewers(document: OpenDocument) -> None:
+	"""Tell the viewers of a document who else is viewing it.
+
+	A client that opens a document always gets one answer. After that it is only told
+	when its own list changes, whoever comes or goes."""
+	asked = list(document.viewers.values())
+	first = asked[0]
+	users = list(dict.fromkeys(viewer.socket.user for viewer in asked))
 	try:
-		lists = await asyncio.to_thread(_visible_viewers, socket.site, socket.user, doctype, users)
+		lists = await asyncio.to_thread(
+			_visible_viewers, first.socket.site, first.socket.user, first.doctype, users
+		)
 	except Exception:
-		logger.exception("presence: could not work out the viewers of %r %r", doctype, docname)
+		logger.exception("presence: could not work out the viewers of %r %r", first.doctype, first.docname)
 		lists = {}
 
-	for sid, user in user_by_sid.items():
-		await socket.emit(
-			"doc_viewers",
-			{"doctype": doctype, "docname": docname, "users": lists.get(user, [user])},
-			room=sid,
+	for viewer in asked:
+		if document.viewers.get(viewer.socket.sid) is not viewer:
+			continue  # closed or opened again in the meantime
+		seen = lists.get(viewer.socket.user, [viewer.socket.user])
+		if viewer.seen is not None and set(seen) == set(viewer.seen):
+			continue
+		viewer.seen = seen
+		await viewer.socket.emit(
+			"doc_viewers", {"doctype": viewer.doctype, "docname": viewer.docname, "users": seen}
 		)
 
 
