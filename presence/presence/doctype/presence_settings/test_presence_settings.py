@@ -77,6 +77,50 @@ class TestPresenceSettings(IntegrationTestCase):
 		self.assertEqual([(row.idx, row.document_type) for row in doc.doctypes], [(1, "Note")])
 		self.assertEqual(frappe.db.count("Presence DocType"), 1)
 
+	def test_a_user_can_have_several_windows(self):
+		windows = (("08:00:00", "09:00:00"), ("13:00:00", "14:00:00"))
+		rows = [{"user": USER, "own_window": 1, "from_time": a, "to_time": b} for a, b in windows]
+		set_settings(enabled=1, hide_live_viewers=1, user_scope=v.USERS_SELECTED, users=rows)
+		self.assertEqual(self.hidden_at("08:30", "10:30", "13:30"), [True, False, True])
+		self.assertRejected(user_scope=v.USERS_SELECTED, users=[*rows, {"user": USER}])
+
+	def test_merged_users_and_roles_are_listed_once(self):
+		"""Frappe renames the rows in the database, so one name can end up in two of them."""
+		window = {"own_window": 1, "from_time": "13:00:00", "to_time": "14:00:00"}
+		other = {"own_window": 1, "from_time": "08:00:00", "to_time": "09:00:00"}
+		always = {"own_window": 0}
+		for first, second, hidden, rows in (
+			(window, always, [True, True, True], 1),
+			(always, window, [True, True, True], 1),
+			(window, other, [True, False, True], 2),
+		):
+			with self.subTest(first=first, second=second):
+				self.merge_listed(first, second)
+				self.assertEqual(self.hidden_at("08:30", "10:30", "13:30"), hidden)
+				doc = frappe.get_doc("Presence Settings")
+				doc.hide_view_history = 1
+				doc.save()
+				self.assertEqual([row.user for row in doc.users], [USER] * rows)
+				self.assertEqual([row.role for row in doc.exempt_roles], ["Presence Test Role"])
+
+	def merge_listed(self, first, second):
+		"""List two users and two roles, then merge the first of each into the second."""
+		old = make_user("presence-merged@example.com")
+		role = make_role("Presence Merged Role")
+		set_settings(
+			enabled=1,
+			hide_live_viewers=1,
+			user_scope=v.USERS_SELECTED,
+			users=[{"user": old, **first}, {"user": USER, **second}],
+			exempt_roles=[{"role": role}, {"role": "Presence Test Role"}],
+		)
+		frappe.rename_doc("Role", role, "Presence Test Role", merge=True)
+		frappe.rename_doc("User", old, USER, merge=True)
+
+	def hidden_at(self, *times):
+		"""Whether USER is hidden at these times on a Wednesday."""
+		return [v.is_hidden(USER, v.FEATURE_LIVE_VIEWERS, at=f"2026-01-14 {at}:00") for at in times]
+
 	def test_row_windows_only_with_selected_users(self):
 		row = {"user": USER, "own_window": 1, "from_time": "09:00:00", "to_time": "10:00:00"}
 		self.assertRejected(user_scope=v.USERS_EXCEPT, users=[row])

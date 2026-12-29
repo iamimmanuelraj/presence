@@ -15,9 +15,9 @@ A user is hidden for a feature when all of these hold:
    Selected Users").
 3. The DocType is in scope ("All DocTypes", "Selected DocTypes" or "All
    DocTypes Except Selected").
-4. The moment falls inside the schedule: the user's own time window when the
-   row has Own Time Window ticked, otherwise the global schedule ("Always", "Daily Time Window"
-   or "Date and Time Range").
+4. The moment falls inside the schedule: the user's own time window, or one of
+   them, when the user's rows have Own Time Window ticked, otherwise the global
+   schedule ("Always", "Daily Time Window" or "Date and Time Range").
 
 A viewer always sees themselves, and a viewer holding one of the "Roles That
 Can See Hidden Users" sees everyone.
@@ -87,13 +87,14 @@ def is_hidden(
 	if not _doctype_in_scope(settings, doctype):
 		return False
 
-	in_scope, row = _user_in_scope(settings, user)
+	in_scope, rows = _user_in_scope(settings, user)
 	if not in_scope:
 		return False
 
 	moment = get_datetime(at) if at else now_datetime()
-	if row is not None and row.get("own_window"):
-		return _in_daily_window(moment, row.from_time, row.to_time, _weekdays(settings))
+	if rows and all(row.own_window for row in rows):
+		days = _weekdays(settings)
+		return any(_in_daily_window(moment, row.from_time, row.to_time, days) for row in rows)
 	return _in_schedule(settings, moment)
 
 
@@ -199,16 +200,16 @@ def _doctype_in_scope(settings, doctype: str | None) -> bool:
 
 
 def _user_in_scope(settings, user: str):
-	"""(in scope, the user's row or None)."""
+	"""(in scope, the user's own rows)."""
 	scope = settings.user_scope or USERS_EVERYONE
 	if scope == USERS_EVERYONE:
-		return True, None
-	row = next((r for r in settings.users if r.user == user), None)
+		return True, []
+	rows = [row for row in settings.users if row.user == user]
 	if scope == USERS_SELECTED:
-		return row is not None, row
+		return bool(rows), rows
 	if scope == USERS_EXCEPT:
-		return row is None, None
-	return False, None
+		return not rows, []
+	return False, []
 
 
 def _weekdays(settings) -> set[int]:
