@@ -26,7 +26,7 @@ Every feature has its own switch, and every rule can be combined with every othe
 | Feature | What it hides |
 |---|---|
 | **Live Viewers** | Hidden users are left out of the "who's viewing" avatars on every other viewer's screen. The name never reaches their browser. |
-| **View History** | Views by hidden users are not kept in View Log, so they never appear in a form's view history, the View Log list, reports or the API. |
+| **View History** | New views by hidden users are not kept in View Log, so they don't appear in a form's view history, the View Log list, reports or the API. Views that were logged earlier, or outside the schedule, stay. |
 
 Each feature applies to the users, DocTypes and times you choose:
 

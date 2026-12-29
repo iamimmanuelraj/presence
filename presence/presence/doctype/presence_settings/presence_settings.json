@@ -61,7 +61,7 @@
   },
   {
    "default": "0",
-   "description": "Don't keep View Log entries for hidden users, so they never appear in a document's view history, the View Log list, reports or the API.",
+   "description": "Don't keep new View Log entries for hidden users, so these views don't appear in a document's view history, the View Log list, reports or the API. Views from before this was switched on, or from outside the schedule, stay.",
    "fieldname": "hide_view_history",
    "fieldtype": "Check",
    "label": "View History"
@@ -231,7 +231,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 17:13:38.658829",
+ "modified": "2026-12-29 17:13:41.934526",
  "modified_by": "Administrator",
  "module": "Presence",
  "name": "Presence Settings",
