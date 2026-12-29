@@ -112,6 +112,17 @@ class TestPresenceSettings(IntegrationTestCase):
 		)
 		set_settings(enabled=1, schedule=v.SCHEDULE_DAILY, from_time="09:00:00", to_time="17:00:00")
 
+	def test_switches_sent_as_text_are_understood(self):
+		"""A form-encoded request, such as Desk's frappe.db.set_value, sends every value as text."""
+		self.assertRejected(
+			schedule=v.SCHEDULE_DAILY,
+			from_time="09:00:00",
+			to_time="17:00:00",
+			**dict.fromkeys(v.WEEKDAY_FIELDS, "0"),
+		)
+		set_settings(enabled="0", user_scope=v.USERS_SELECTED)
+		set_settings(enabled="1", user_scope=v.USERS_EXCEPT, users=[{"user": USER, "own_window": "0"}])
+
 	def test_range_needs_an_end_after_its_start(self):
 		self.assertRejected(schedule=v.SCHEDULE_RANGE)
 		self.assertRejected(
