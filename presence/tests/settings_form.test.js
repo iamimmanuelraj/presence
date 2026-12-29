@@ -42,3 +42,24 @@ test("nothing in a section is required while Presence is off", () => {
 		}
 	}
 });
+
+test("the days are shown when a schedule or a user's own window uses them", () => {
+	const row = (own_window) => ({ own_window });
+	for (const [shown, schedule, user_scope, users] of [
+		[false, "Always", "Everyone", []],
+		[true, "Daily Time Window", "Everyone", []],
+		[false, "Always", "Selected Users", undefined],
+		[false, "Date and Time Range", "Selected Users", [row(0)]],
+		[true, "Date and Time Range", "Selected Users", [row(0), row(1)]],
+		[false, "Always", "Everyone Except Selected Users", [row(1)]],
+	]) {
+		const doc = { schedule, user_scope, users };
+		for (const fieldname of ["days_column_break", "days_label", "monday", "sunday"]) {
+			assert.equal(
+				holds("presence_settings", fieldname, "depends_on", doc),
+				shown,
+				fieldname
+			);
+		}
+	}
+});

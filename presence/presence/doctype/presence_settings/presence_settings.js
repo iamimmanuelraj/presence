@@ -9,3 +9,11 @@ frappe.ui.form.on("Presence Settings", {
 		}));
 	},
 });
+
+// Desk checks which fields to show when a field of the form changes, but not when one of a row does.
+const show_days_when_used = (frm) => frm.layout.refresh_dependency();
+
+frappe.ui.form.on("Presence User", {
+	own_window: show_days_when_used,
+	users_remove: show_days_when_used,
+});
