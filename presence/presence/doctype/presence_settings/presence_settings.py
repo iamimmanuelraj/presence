@@ -14,6 +14,11 @@ def is_empty(value) -> bool:
 	return value in (None, "")
 
 
+def has_own_windows(*rows) -> bool:
+	"""Whether each of a user's rows has its own time window. The user is hidden in all of them."""
+	return all(cint(row.own_window) for row in rows)
+
+
 class PresenceSettings(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -52,6 +57,7 @@ class PresenceSettings(Document):
 	def load_from_db(self):
 		super().load_from_db()
 		self.drop_deleted_doctypes()
+		self.drop_merged_rows()
 		return self
 
 	def drop_deleted_doctypes(self):
@@ -67,6 +73,16 @@ class PresenceSettings(Document):
 			self.set(table, rows)
 			for idx, row in enumerate(rows, 1):
 				row.idx = idx
+
+	def drop_merged_rows(self):
+		"""Merging two users or roles that are both listed leaves two rows with one name.
+
+		For a user, a row that follows the main schedule wins over one with its own window."""
+		roles = {row.role: row for row in reversed(self.exempt_roles)}
+		self.keep_rows("exempt_roles", [row for row in self.exempt_roles if roles[row.role] is row])
+
+		always = {row.user: row for row in reversed(self.users) if not row.own_window}
+		self.keep_rows("users", [row for row in self.users if always.get(row.user, row) is row])
 
 	def validate(self):
 		self.user_scope = self.user_scope or visibility.USERS_EVERYONE
@@ -95,7 +111,7 @@ class PresenceSettings(Document):
 			return
 		if not self.users:
 			frappe.throw(_("Add at least one user to the Users table."), title=_("Who to Hide"))
-		self.validate_unique("users", "user", _("User"))
+		self.validate_unique("users", "user", _("User"), allow=has_own_windows)
 		for row in self.users:
 			if not row.user:
 				frappe.throw(_("Row {0}: choose a user.").format(row.idx), title=_("Who to Hide"))
@@ -136,15 +152,15 @@ class PresenceSettings(Document):
 		if not any(cint(self.get(day)) for day in visibility.WEEKDAY_FIELDS):
 			frappe.throw(_("Tick at least one day."), title=_("When to Hide"))
 
-	def validate_unique(self, table, field, label):
+	def validate_unique(self, table, field, label, allow=None):
 		seen = {}
 		for row in self.get(table):
 			value = row.get(field)
-			if value in seen:
+			if value in seen and not (allow and allow(row, seen[value])):
 				frappe.throw(
 					_("Row {0}: {1} {2} is already in row {3}.").format(
-						row.idx, label, frappe.bold(value), seen[value]
+						row.idx, label, frappe.bold(value), seen[value].idx
 					),
 					title=self.meta.get_label(table),
 				)
-			seen[value] = row.idx
+			seen[value] = row

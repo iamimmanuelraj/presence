@@ -132,6 +132,26 @@ class TestImportFromGhost(IntegrationTestCase):
 		self.assertEqual([r.document_type for r in s.doctypes], [TRACKED_DOCTYPE])
 		self.assertEqual([r.role for r in s.exempt_roles], [ROLE])
 
+	def test_a_name_that_ghost_lists_twice_is_copied_once(self):
+		"""Merging two users or roles leaves both of Ghost's rows, with one name."""
+		set_ghost_singles({"enabled": "1", "hide_live_viewers": "1", "user_scope": "Selected Users"})
+		for doctype, fields in CURRENT_TABLES.items():
+			make_table(doctype, fields)
+		window = {"user": USER, "own_window": "1", "from_time": "13:00:00", "to_time": "14:00:00"}
+		add_rows("Ghost User", "users", [window, {"user": USER, "own_window": "0"}])
+		add_rows("Ghost Role", "exempt_roles", [{"role": ROLE}, {"role": ROLE}])
+		self.assertTrue(import_from_ghost())
+		s = self.settings()
+		self.assertEqual([(r.user, r.own_window) for r in s.users], [(USER, 0)])
+		self.assertEqual([r.role for r in s.exempt_roles], [ROLE])
+
+	def test_v0_with_a_user_listed_twice(self):
+		set_ghost_singles({"hide_document_viewers_globally": "0"})
+		make_table("User List", V0_TABLES["User List"])
+		add_rows("User List", "users_list", [{"users_list": USER}, {"users_list": USER}])
+		self.assertTrue(import_from_ghost())
+		self.assertEqual([r.user for r in self.settings().users], [USER])
+
 	def test_v0_global_switch(self):
 		set_ghost_singles({"hide_document_viewers_globally": "1"})
 		self.assertTrue(import_from_ghost())

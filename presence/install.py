@@ -73,6 +73,7 @@ def import_from_ghost(force: bool = False) -> bool:
 		copied = copy_v0(settings, ghost)
 
 	if copied:
+		settings.drop_merged_rows()
 		settings.flags.ignore_mandatory = True
 		settings.save(ignore_permissions=True)
 		print("Presence: copied Ghost's settings. Review Presence Settings, then uninstall Ghost.")
@@ -185,4 +186,4 @@ def old_rows(doctype: str, field: str) -> list[str]:
 		.orderby(table.idx)
 		.run(pluck=True)
 	)
-	return [r for r in rows if r]
+	return list(dict.fromkeys(r for r in rows if r))

@@ -35,7 +35,7 @@ Each feature applies to the users, DocTypes and times you choose:
 | **Who to Hide** | Everyone, Selected Users, or Everyone Except Selected Users |
 | **Where to Hide** | All DocTypes, Selected DocTypes, or All DocTypes Except Selected |
 | **When to Hide** | Always, a Daily Time Window on chosen weekdays, or a Date and Time Range |
-| **Per-user windows** | With Selected Users, tick Own Time Window on a row to give that user their own From and To time, for example "hide Bob from 13:00 to 14:00 on weekdays" |
+| **Per-user windows** | With Selected Users, tick Own Time Window on a row to give that user their own From and To time, for example "hide Bob from 13:00 to 14:00 on weekdays". Add the user again for a second window |
 | **Exceptions** | Roles That Can See Hidden Users still see everyone in the live viewer list |
 
 A user is hidden when Presence is enabled, the feature is on, and the user, the DocType and the moment are all in scope. Everyone always sees themselves.
