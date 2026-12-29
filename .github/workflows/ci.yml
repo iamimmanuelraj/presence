@@ -55,6 +55,9 @@ jobs:
           node-version: 24
           check-latest: true
 
+      - name: Unit tests of the Node realtime handlers
+        run: node --test presence/tests/*.test.js
+
       - name: Cache pip
         uses: actions/cache@v4
         with:

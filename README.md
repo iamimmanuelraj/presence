@@ -55,6 +55,8 @@ bench restart
 
 Restart the realtime server after installing or updating Presence, so it loads Presence's handlers: `bench restart` in production, or restart `bench socketio` in development.
 
+Presence's realtime handlers ask your site's web server who may see whom. They call `webserver_host` and `webserver_port` from `common_site_config.json`, or the same machine when `webserver_host` is not set. If the web server runs on another machine or in another container than the realtime server, set it once: with Frappe Manager, for example, `bench set-config -g webserver_host frappe`, then restart the realtime server. Until the web server can be reached, nobody is shown as a viewer, and the Node realtime server's log says why.
+
 Then open **Presence Settings** from the apps screen or the awesomebar.
 
 ## Setting it up
@@ -66,7 +68,7 @@ Then open **Presence Settings** from the apps screen or the awesomebar.
 5. Under **When to Hide**, keep Always or set a daily window or a date range.
 6. Under **Exceptions**, add any roles that should still see everyone, such as an auditor role.
 
-Changes apply straight away. A viewer list already on screen updates the next time someone opens or closes that document.
+A viewer list already on screen follows the schedule: it updates when a time window starts or ends. After you save changes to the settings, the schedule included, it updates the next time someone opens or closes that document.
 
 ### Examples
 
@@ -82,7 +84,7 @@ Changes apply straight away. A viewer list already on screen updates the next ti
 
 All rules live in one place, `presence/visibility.py`, and every route asks it.
 
-- **Live Viewers.** Frappe sends the viewer list from its realtime server when someone opens or closes a form. Presence takes over Frappe's `doc_open` and `doc_close` realtime events through Frappe's own per-app realtime extension point: `realtime/handlers.js` for the Node server and `presence/realtime/handlers.py` for the Python server. Each viewer is sent their own list. On a bench that serves several sites, sites without Presence keep Frappe's exact behaviour. If Presence can't read its rules, each viewer is sent only themselves.
+- **Live Viewers.** Frappe sends the viewer list from its realtime server when someone opens or closes a form. Presence takes over Frappe's `doc_open` and `doc_close` realtime events through Frappe's own per-app realtime extension point: `realtime/handlers.js` for the Node server and `presence/realtime/handlers.py` for the Python server. Each viewer is sent their own list when they open a document, and again only when that list changes. On a bench that serves several sites, sites without Presence keep Frappe's exact behaviour. If Presence can't read its rules, for example while the web server restarts, each viewer is sent only themselves, and the right list follows once it can.
 - **View History.** A `View Log` `after_insert` hook removes the entry when its viewer is hidden, judged at the moment of the view. This covers Frappe's deferred inserts too. No Deleted Document copy is kept, and the realtime list update that would name the viewer is not sent.
 - **For your own apps.** `presence.api.get_my_status` tells a signed-in user whether they are hidden right now, for each feature, so an SDK app can show a "you're hidden" badge.
 
@@ -117,12 +119,14 @@ Presence is meant to be relied on, so it is tested hard:
 - **Every combination of settings**: 2 × 2 × 2 × 3 × 3 × 3 × 2 settings for 2 features, 2 users, 2 DocTypes and 5 moments, 11,520 checks against a hand-written truth table.
 - **Time windows**: boundaries, overnight windows, weekdays, whole-day windows, open-ended ranges and per-user windows.
 - **Every route for View History**: Desk's form load, the deferred insert, `/api/resource`, `frappe.client.get_list`, `frappe.client.get_count` and the realtime list update.
-- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 17 scenarios on both the Node and the Python realtime servers, and checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name.
+- **Live viewers end to end**: `presence/tests/realtime_e2e.js` opens one document with three real Socket.IO clients through 17 scenarios on both the Node and the Python realtime servers, and checks that Frappe's other realtime events still arrive. It fails if any client is ever sent a hidden user's name, or an update that only a hidden user can explain.
+- **Realtime handlers on their own**: `presence/tests/*.test.js` and `presence/tests/test_realtime_handlers.py` check the Node and the Python handlers case by case, without a running server.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
 
 ```bash
 bench --site test_site set-config allow_tests true
 bench --site test_site run-tests --app presence
+node --test apps/presence/presence/tests/*.test.js
 
 # with the bench running (bench start), on a test site:
 node apps/presence/presence/tests/realtime_e2e.js --site test_site \

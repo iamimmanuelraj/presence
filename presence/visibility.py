@@ -27,9 +27,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import frappe
-from frappe.utils import get_datetime, get_time, now_datetime
+from frappe.utils import get_datetime, get_system_timezone, get_time, now_datetime
 
 SETTINGS = "Presence Settings"
 
@@ -53,6 +54,9 @@ SCHEDULE_DAILY = "Daily Time Window"
 SCHEDULE_RANGE = "Date and Time Range"
 
 WEEKDAY_FIELDS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+# How often to look at the schedule, in seconds, within a day before the clocks change.
+CLOCK_CHANGE_INTERVAL = 300
 
 # Never hidden: these are not people.
 ALWAYS_VISIBLE = frozenset(("Guest",))
@@ -112,19 +116,74 @@ def visible_viewers(
 	"""For each recipient, the viewers of a document that recipient may see.
 
 	Order is kept and duplicates are dropped. Each recipient always sees
-	themselves when they are a viewer."""
+	themselves when they are a viewer.
+
+	A viewer who is no longer a user on this site is left out."""
 	settings = settings or get_settings()
 	moment = get_datetime(at) if at else now_datetime()
+	recipients = list(dict.fromkeys(r for r in recipients if r))
 	viewers = list(dict.fromkeys(v for v in viewers if v))
+	users = set(frappe.get_all("User", filters={"name": ("in", viewers)}, pluck="name"))
+	viewers = [v for v in viewers if v in users]
 	hidden = {v for v in viewers if is_hidden(v, FEATURE_LIVE_VIEWERS, doctype, moment, settings)}
 
 	result = {}
-	for recipient in dict.fromkeys(r for r in recipients if r):
+	for recipient in recipients:
 		if not hidden or can_see_hidden(recipient, settings):
 			result[recipient] = list(viewers)
 		else:
 			result[recipient] = [v for v in viewers if v == recipient or v not in hidden]
 	return result
+
+
+def live_viewers(doctype: str | None, viewers: list[str]) -> dict:
+	"""What the realtime servers need about the viewers of a document.
+
+	``lists``: for each viewer, the viewers they may see.
+	``change_in``: seconds until the schedule can change those lists, or None."""
+	settings = get_settings()
+	moment = now_datetime()
+	return {
+		"lists": visible_viewers(doctype, viewers, viewers, moment, settings),
+		"change_in": _seconds_to_next_change(settings, doctype, moment),
+	}
+
+
+def _seconds_to_next_change(settings, doctype: str | None, moment: datetime) -> float | None:
+	"""Seconds until a time window that can hide a live viewer starts or ends, or None."""
+	if not settings.enabled or not settings.hide_live_viewers or not _doctype_in_scope(settings, doctype):
+		return None
+
+	windows = []
+	if settings.schedule == SCHEDULE_DAILY:
+		windows.append((settings.from_time, settings.to_time))
+	if settings.user_scope == USERS_SELECTED:
+		windows.extend((row.from_time, row.to_time) for row in settings.users if row.own_window)
+
+	changes = []
+	if windows:
+		# Midnight counts too, because a window can cover whole days.
+		times = {time(0, 0), *(_to_time(value) or time(0, 0) for window in windows for value in window)}
+		days = (moment.date(), moment.date() + timedelta(days=1))
+		changes.extend(datetime.combine(day, at) for day in days for at in times)
+	if settings.schedule == SCHEDULE_RANGE:
+		changes.extend(get_datetime(at) for at in (settings.from_datetime, settings.to_datetime) if at)
+
+	if not changes:
+		return None
+	# Counted in real time, which differs from clock time when the clocks change.
+	zone = ZoneInfo(get_system_timezone())
+	now = moment.replace(tzinfo=zone)
+	waits = []
+	if now.utcoffset() != (now + timedelta(days=1)).utcoffset():
+		# An hour is about to be skipped or to happen twice, so look again often.
+		waits.append(CLOCK_CHANGE_INTERVAL)
+	upcoming = [change for change in changes if change > moment]
+	if upcoming:
+		# The fold says which one it is when an hour happens twice.
+		change = min(upcoming).replace(tzinfo=zone, fold=moment.fold)
+		waits.append(change.timestamp() - now.timestamp())
+	return min(waits, default=None)
 
 
 def _doctype_in_scope(settings, doctype: str | None) -> bool:

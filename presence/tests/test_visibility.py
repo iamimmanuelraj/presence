@@ -7,8 +7,10 @@ The expected results below are written out by hand (when a moment is inside a
 window, which user and DocType are in scope), not computed with Presence's own
 helpers, so the rules are checked against an independent answer."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import product
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -223,12 +225,99 @@ class TestTimeWindows(IntegrationTestCase):
 
 	def test_time_values_from_the_database(self):
 		"""Time fields come back from MariaDB as timedelta."""
-		from datetime import timedelta
-
 		settings = make_settings(
 			schedule=v.SCHEDULE_DAILY, from_time=timedelta(hours=9), to_time=timedelta(hours=17)
 		)
 		self.check(settings, {datetime(2026, 1, 14, 10, 0): True, datetime(2026, 1, 14, 18, 0): False})
+
+	def test_next_change_of_the_schedule(self):
+		"""How long a viewer list holds before a window starts or ends."""
+		at = datetime(2026, 1, 14, 10, 0)  # Wednesday
+		minute, hour, day = 60, 3600, 86400
+		daily = {"schedule": v.SCHEDULE_DAILY}
+		span = {"schedule": v.SCHEDULE_RANGE}
+		for want, values in (
+			(None, {}),
+			(None, daily | {"enabled": 0}),
+			(None, daily | {"live": 0}),
+			(None, daily | {"doctype_scope": v.DOCTYPES_EXCEPT}),
+			(7 * hour, daily),  # 09:00 to 17:00
+			(30 * minute, daily | {"from_time": "10:30:00"}),
+			(12 * hour, daily | {"from_time": "22:00:00", "to_time": "06:00:00"}),
+			(14 * hour, daily | {"from_time": "09:00:00", "to_time": "09:00:00"}),  # midnight
+			(18 * day - 10 * hour, span),  # until 1 February
+			(None, span | {"to_datetime": None}),  # started already, no end
+			(3 * hour, {"user_scope": v.USERS_SELECTED, "row_window": True}),  # 13:00 to 14:00
+			(None, {"user_scope": v.USERS_SELECTED}),
+		):
+			got = v._seconds_to_next_change(make_settings(**values), LISTED_DOCTYPE, at)
+			self.assertEqual(got, want, values)
+
+	def test_no_change_is_missed_when_the_clocks_change(self):
+		"""Walks through real time in Berlin and checks that no change comes earlier than announced."""
+		zone, utc = ZoneInfo("Europe/Berlin"), ZoneInfo("UTC")
+		every_day = dict.fromkeys(WEEKDAYS, 1)
+		self.enterContext(patch.object(v, "get_system_timezone", return_value="Europe/Berlin"))
+		for start, end, from_time, to_time in (
+			# 29 March 2026: 02:00 to 03:00 is skipped.
+			(
+				datetime(2026, 3, 28, 22, tzinfo=utc),
+				datetime(2026, 3, 29, 4, tzinfo=utc),
+				"02:30:00",
+				"05:00:00",
+			),
+			# 25 October 2026: 02:00 to 03:00 happens twice.
+			(
+				datetime(2026, 10, 24, 21, tzinfo=utc),
+				datetime(2026, 10, 25, 5, tzinfo=utc),
+				"22:00:00",
+				"02:30:00",
+			),
+			(
+				datetime(2026, 10, 24, 21, tzinfo=utc),
+				datetime(2026, 10, 25, 5, tzinfo=utc),
+				"03:00:00",
+				"05:00:00",
+			),
+			(
+				datetime(2026, 10, 24, 21, tzinfo=utc),
+				datetime(2026, 10, 25, 5, tzinfo=utc),
+				"02:15:00",
+				"02:45:00",
+			),
+			(
+				datetime(2026, 10, 24, 21, tzinfo=utc),
+				datetime(2026, 10, 25, 5, tzinfo=utc),
+				datetime(2026, 10, 25, 1, 30),
+				datetime(2026, 10, 25, 2, 30),
+			),
+		):
+			if isinstance(from_time, datetime):
+				values = {"schedule": v.SCHEDULE_RANGE, "from_datetime": from_time, "to_datetime": to_time}
+			else:
+				values = {"schedule": v.SCHEDULE_DAILY, "from_time": from_time, "to_time": to_time}
+			settings = make_settings(**values, **every_day)
+
+			def hidden_at(moment):
+				local = moment.astimezone(zone).replace(tzinfo=None)
+				return v.is_hidden(HIDDEN, v.FEATURE_LIVE_VIEWERS, "Note", local, settings), local
+
+			now = look_again = start
+			shown, late = None, timedelta()
+			while now < end:
+				hidden, local = hidden_at(now)
+				if now >= look_again:
+					shown = hidden
+					seconds = v._seconds_to_next_change(settings, "Note", local)
+					if seconds is None:
+						look_again = end
+					else:
+						self.assertGreater(seconds, 0)
+						look_again = now + timedelta(seconds=seconds)
+				if shown != hidden:
+					late += timedelta(minutes=1)
+				now += timedelta(minutes=1)
+			self.assertLessEqual(late, timedelta(minutes=10), (start, from_time))
 
 	def test_defaults_to_now(self):
 		settings = make_settings(schedule=v.SCHEDULE_RANGE, from_datetime="2000-01-01", to_datetime=None)
