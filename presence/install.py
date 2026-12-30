@@ -50,6 +50,9 @@ OLD_TABLES = (("DocType List", "doctype_list", "DocType"), ("User List", "users_
 
 def after_install():
 	import_from_ghost()
+	# Pages that are open keep Frappe's viewer list, with everyone on it, until they are reloaded.
+	# This is the event "bench migrate" sends: Desk asks the user to refresh the page.
+	frappe.publish_realtime("version-update")
 
 
 def import_from_ghost(force: bool = False) -> bool:

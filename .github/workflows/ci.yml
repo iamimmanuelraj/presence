@@ -126,6 +126,12 @@ jobs:
           timeout 60 bash -c 'until nc -z 127.0.0.1 9000; do sleep 1; done'
           node apps/presence/presence/tests/realtime_e2e.js --site test_site --client apps/frappe/node_modules/socket.io-client
 
+      - name: Uninstall and install again, on a bench with two sites
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench new-site --db-root-password root --admin-password admin --install-app presence other_site
+          env/bin/python apps/presence/presence/tests/uninstall_e2e.py --site test_site --other-site other_site
+
       - name: Realtime server logs
         if: failure()
         working-directory: /home/runner/frappe-bench
