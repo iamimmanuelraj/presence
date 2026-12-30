@@ -31,6 +31,16 @@ def get_shared_secret() -> str:
 	return secret.decode()
 
 
+def forget_shared_secret() -> None:
+	"""Remove the secret from Redis, when Presence is uninstalled from a site.
+
+	Every site of the bench shares it. That is fine for another site that still uses Presence:
+	both servers read it on every call, and whichever comes first makes a new one."""
+	from frappe.utils.background_jobs import get_redis_connection_without_auth
+
+	get_redis_connection_without_auth().delete(SECRET_KEY)
+
+
 # Open to a request without a session, because the lists are for everyone on the document and
 # must not depend on the session of whoever left it. The shared secret is the guard.
 @frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
