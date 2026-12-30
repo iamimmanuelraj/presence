@@ -10,6 +10,7 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.realtime import get_site_room
 from frappe.tests import IntegrationTestCase
 from frappe.utils.background_jobs import get_redis_connection_without_auth
 
@@ -88,7 +89,7 @@ class TestUninstall(IntegrationTestCase):
 		self.assertEqual(left(records), [])
 		self.assertIsNone(get_redis_connection_without_auth().get(SECRET_KEY))
 		commit.assert_called_once()
-		publish.assert_called_once_with("version-update")
+		publish.assert_called_once_with("version-update", room=get_site_room())
 
 	def test_copies_of_anything_else_stay(self):
 		names = [

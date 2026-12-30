@@ -16,6 +16,7 @@ import json
 import frappe
 
 from presence.api.realtime import forget_shared_secret
+from presence.install import ask_to_refresh
 from presence.visibility import SETTINGS
 
 APP = "presence"
@@ -41,9 +42,8 @@ def after_uninstall():
 	frappe.db.commit()  # nosemgrep
 
 	forget_shared_secret()
-	# Pages that are open keep Presence's viewer list, which no longer works, until they are
-	# reloaded. This is the event "bench migrate" sends: Desk asks the user to refresh the page.
-	frappe.publish_realtime("version-update")
+	# Pages that are open keep Presence's viewer list, which no longer works, until they are reloaded.
+	ask_to_refresh()
 
 
 def delete_copies() -> None:
