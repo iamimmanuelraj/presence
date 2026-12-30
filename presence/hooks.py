@@ -12,6 +12,12 @@ app_home = "/desk/presence-settings"
 
 after_install = "presence.install.after_install"
 
+# Uninstallation
+# --------------
+# Removes what Frappe leaves behind when it uninstalls an app.
+
+after_uninstall = "presence.uninstall.after_uninstall"
+
 # Apps
 # ------------------
 

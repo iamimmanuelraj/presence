@@ -57,7 +57,7 @@ bench restart
 
 `bench restart` is for production. In development it restarts nothing: stop `bench start` with Ctrl+C and start it again. Restarting only `bench socketio` is not enough after installing, because the web server that is still running does not know the new app and answers the site with errors.
 
-Always restart, even when another site on the bench already has Presence. Pages that were open before the install keep showing everyone until the realtime server restarts or the page is reloaded. Restart after every update of Presence too.
+Always restart, even when another site on the bench already has Presence. Pages that were open before the install keep showing everyone until the realtime server restarts or the page is reloaded. Desk asks people to refresh them. Restart after every update of Presence too.
 
 Then open **Presence Settings** from the apps screen or the awesomebar. Nothing is hidden until you [set it up](#setting-it-up).
 
@@ -114,7 +114,7 @@ Uninstalling deletes your rules, and everyone shows up as a viewer again. To onl
 
 ### From your own bench
 
-1. In the bench's folder, uninstall Presence from the site. Frappe asks you to confirm, and backs up the database first.
+1. In the bench's folder, uninstall Presence from the site while the bench is running. Frappe asks you to confirm, and backs up the database first. Presence then cleans up after itself, as [described below](#what-an-uninstall-removes).
 
 	```bash
 	bench --site your-site uninstall-app presence
@@ -127,7 +127,7 @@ Uninstalling deletes your rules, and everyone shows up as a viewer again. To onl
 	bench remove-app presence
 	```
 
-4. Restart, with `bench restart` in production, or by stopping and starting `bench start` in development. Do this even if you skip step 3. Until then, people on pages that were already open see only themselves as viewers. Reloading the page helps too.
+4. Restart, with `bench restart` in production, or by stopping and starting `bench start` in development. Do this even if you skip step 3. Until then, people on pages that were already open see only themselves as viewers. Desk asks them to refresh the page, which helps too.
 
 If you set `webserver_host` only for Presence, take it out before the restart: `bench config remove-common-config webserver_host`. Frappe's own realtime server uses it as well, so leave it if the bench needed it before.
 
@@ -152,17 +152,24 @@ This also removes Presence from the bench when no other site uses it. In develop
 2. When no site of the bench group uses it any more, open **Apps** in the bench group, choose **Remove App** in the menu next to Presence, and deploy.
 3. Reload the pages of the site that are open.
 
-### What stays behind
+### What an uninstall removes
 
-Uninstalling removes Presence Settings with its change history, and Presence's DocTypes, tables and module. Frappe's own viewer list and View Log work as before. Views that were hidden while Presence was on were never kept, so they don't come back. This is left, and none of it changes how the site works:
+Frappe deletes Presence Settings with its change history, and Presence's DocTypes, tables and module. Presence's own uninstall hook then removes the rest from the site:
+
+- The copies of the settings, DocTypes and module that Frappe puts in **Deleted Document**. They name the users that were hidden.
+- Custom fields, changed properties and changed permissions of Presence's own DocTypes. They would come back with a new install.
+- The secret that the two servers share in Redis. If another site of the bench still uses Presence, a new one is made by itself.
+
+Up to version 16.1.0, these three stay behind. With `--dry-run` nothing is removed. Frappe's own viewer list and View Log work as before. Views that were hidden while Presence was on were never kept, so they don't come back.
+
+This stays, and none of it changes how the site works:
 
 | What | Where | How to remove it |
 |---|---|---|
-| A copy of the settings and of Presence's DocTypes | **Deleted Document** list of the site | Delete the entries there |
 | The database backup, which holds the rules | `sites/your-site/private/backups` | Delete the files, or uninstall with `--no-backup` |
 | The app's code | `archived/apps` in the bench | Delete the folder, or run `bench remove-app` with `--no-backup` |
 | A link to the app's logo, which leads nowhere | `sites/assets/presence` in the bench | Goes with the next `bench build` |
-| A random secret of the two servers, `presence_realtime_secret` | The bench's queue Redis | Harmless. It is of no use without Presence |
+| What you made yourself, such as a Client Script for Presence Settings, and Frappe's Permission Log | The site | Delete it in Desk if you don't need it |
 
 ## Setting it up
 
@@ -193,7 +200,7 @@ All rules live in one place, `presence/visibility.py`, and every route asks it.
 - **View History.** A `View Log` `after_insert` hook removes the entry when its viewer is hidden, judged at the moment of the view. This covers Frappe's deferred inserts too. No Deleted Document copy is kept, and the realtime list update that would name the viewer is not sent.
 - **For your own apps.** `presence.api.get_my_status` tells a signed-in user, for each feature, whether they are hidden right now. An SDK app can use it for a "you are hidden" badge. Pass a `doctype` to ask about that DocType. Without one, the answer is `true` when there is any DocType where the user is hidden.
 
-Apart from that realtime takeover, Presence uses only Frappe's own extension points: DocTypes, whitelisted API methods, and the hooks `doc_events`, `add_to_apps_screen`, `app_home` and `after_install`. It overrides none of Desk's JavaScript and patches nothing in Frappe's code.
+Apart from that realtime takeover, Presence uses only Frappe's own extension points: DocTypes, whitelisted API methods, and the hooks `doc_events`, `add_to_apps_screen`, `app_home`, `after_install` and `after_uninstall`. It overrides none of Desk's JavaScript and patches nothing in Frappe's code.
 
 ## What Presence does not hide
 
@@ -236,6 +243,7 @@ These tests run for every change:
 - **Realtime handlers on their own**: `presence/tests/*.test.js` and `presence/tests/test_realtime_handlers.py` check the Node and the Python handlers case by case, without a running server.
 - **Frappe's own handlers**: `presence/tests/test_frappe_handlers.py` fails when Frappe changes the realtime handlers that Presence stands in for, so that the change can be carried over.
 - **Settings validation and permissions**, and the realtime endpoint's guards.
+- **Uninstalling end to end**: `presence/tests/uninstall_e2e.py` runs a dry run, an uninstall and a new install on one of two sites, and searches every table of that site for what is left.
 
 Run the tests on a test site, not on one that people use: they make users, roles, DocTypes and documents. The Python tests put the site's Presence Settings back when they are done, and leave a site with data of the Ghost app alone. The end-to-end run leaves Presence switched off.
 

@@ -25,6 +25,7 @@ Two Ghost layouts are understood:
 Rows that point at a user, DocType or role that no longer exists are dropped."""
 
 import frappe
+from frappe.realtime import get_site_room
 from frappe.utils import cint
 
 GHOST_SETTINGS = "Ghost Settings"
@@ -50,6 +51,13 @@ OLD_TABLES = (("DocType List", "doctype_list", "DocType"), ("User List", "users_
 
 def after_install():
 	import_from_ghost()
+	# Pages that are open keep Frappe's viewer list, with everyone on it, until they are reloaded.
+	ask_to_refresh()
+
+
+def ask_to_refresh() -> None:
+	"""Have Desk ask everyone with an open page to refresh it, with the event "bench migrate" sends."""
+	frappe.publish_realtime("version-update", room=get_site_room())
 
 
 def import_from_ghost(force: bool = False) -> bool:
